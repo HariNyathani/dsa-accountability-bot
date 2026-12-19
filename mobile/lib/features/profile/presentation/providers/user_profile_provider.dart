@@ -37,7 +37,7 @@ class UserProfileProvider extends ChangeNotifier {
   String _timezone = 'Asia/Kolkata';
   String get timezone => _timezone;
 
-  bool _srsEnrolled = true;
+  bool _srsEnrolled = false;
   bool get srsEnrolled => _srsEnrolled;
 
   int? _leaderboardRank;
@@ -69,7 +69,7 @@ class UserProfileProvider extends ChangeNotifier {
         _email = detail['email']?.toString();
         _timezone = detail['timezone']?.toString() ?? 'Asia/Kolkata';
         _srsEnrolled =
-            (detail['settings']?['srs_enrolled'] as bool?) ?? true;
+            (detail['settings']?['srs_enrolled'] as bool?) ?? false;
       }
 
       // Rank.

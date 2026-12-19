@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import type { LeaderboardEntry } from "../types";
+import { useLocation, useNavigationType, useParams, useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip as RTooltip, ResponsiveContainer,
@@ -35,7 +36,14 @@ export default function UserProfilePage() {
   const isOwner = !authLoading && authenticated && !!resolvedUserId && authUser?.id === resolvedUserId;
   const isPublicGuest = !authLoading && !isOwner;
 
-  const stats = useApi((signal) => api.userStats(uid, { signal }), [uid], validId && isOwner);
+  // A row click already has the public counts. A direct URL or reload needs a fresh lookup.
+  const location = useLocation();
+  const enteredFromBoard = useNavigationType() === "PUSH";
+  const entry: LeaderboardEntry | undefined = location.state?.leaderboardEntry;
+  const selected = enteredFromBoard && entry?.user_id === resolvedUserId ? entry : undefined;
+  const board = useApi((signal) => api.leaderboard("streak", 100, { signal }),
+    [resolvedUserId], !!resolvedUserId && isPublicGuest && !selected);
+  const publicStats = selected ?? board.data?.entries.find(row => row.user_id === resolvedUserId);
   const aggregate = useApi((signal) => api.dashboardAggregate(uid, { signal }), [uid], validId && isOwner);
   const heatmap = useApi((signal) => api.heatmap(uid, { signal }), [uid], validId && isOwner);
   const sums = useApi((signal) => api.summaries(uid, { signal }), [uid], validId && isOwner);
@@ -61,7 +69,7 @@ export default function UserProfilePage() {
       setEmailInput(user.data.email || "");
       setTzInput(user.data.timezone || "Asia/Kolkata");
       setUsernameInput(user.data.username || "");
-      setSrsEnrolled(user.data.settings?.srs_enrolled ?? true);
+      setSrsEnrolled(user.data.settings?.srs_enrolled ?? false);
     }
   }, [user.data, isOwner]);
 
@@ -173,7 +181,7 @@ export default function UserProfilePage() {
   if (user.loading && !user.data) return <SkeletonCards count={6} />;
 
   const u = user.data;
-  const ss = stats.data;
+  const ss = isOwner ? aggregate.data?.stats : publicStats;
   const t = aggregate.data?.topics;
   const d = aggregate.data?.difficulty;
   if (!u) return <EmptyState icon="👤" title="User not found" message="This user hasn't registered with the bot yet, or the username is incorrect." />;
@@ -219,24 +227,35 @@ export default function UserProfilePage() {
         </div>
       </GlassCard>
 
-      {isOwner && <>
-      {stats.loading ? <SkeletonCards count={6} /> : ss && (
-        <div className={sh.statsGrid} style={{ marginBottom: "24px" }}>
+      {isPublicGuest && (
+        <p className={s.settingsBody} role="status">
+          {publicStats ? "Showing leaderboard stats. " : ""}
+          The heatmap, topic and difficulty charts, and weekly history are private to the profile owner.
+        </p>
+      )}
+
+      {authLoading || (isOwner ? aggregate.loading : !selected && board.loading) ? (
+        <SkeletonCards count={6} />
+      ) : isPublicGuest && board.error ? (
+        <ErrorState message="Leaderboard stats could not be loaded." onRetry={board.refetch} />
+      ) : ss && (
+        <div className={sh.statsGrid} data-cols={isOwner ? 6 : 5} style={{ marginBottom: "24px" }}>
           <StatCard icon="🔥" value={ss.current_streak} label="Current Streak" accent="sage" />
           <StatCard icon="🏆" value={ss.longest_streak} label="Longest Streak" accent="amber" />
           <StatCard icon="📈" value={`${ss.consistency_pct}%`} label="Consistency" accent="espresso" />
-          <StatCard icon="💬" value={ss.total_messages} label="Total Questions" accent="slate" />
+          <StatCard icon="💬" value={ss.total_messages} label={isOwner ? "Total Questions" : "Posts"} accent="slate" />
           <StatCard icon="📅" value={ss.days_posted} label="Days Posted" accent="clay" />
-          <StatCard icon={ss.posted_today ? "✅" : "❌"} value={ss.posted_today ? "Yes" : "No"} label="Posted Today" accent={ss.posted_today ? "sage" : "rose"} />
+          {isOwner && aggregate.data?.stats && <StatCard icon={aggregate.data.stats.posted_today ? "✅" : "❌"} value={aggregate.data.stats.posted_today ? "Yes" : "No"} label="Posted Today" accent={aggregate.data.stats.posted_today ? "sage" : "rose"} />}
         </div>
       )}
 
+      {isOwner && <>
       {heatmap.error ? (
         <ErrorState message="Activity could not be loaded." onRetry={heatmap.refetch} />
       ) : (
         <Heatmap
           data={heatmap.data?.dates || {}}
-          restDates={new Set(heatmap.data?.rest_dates || [])}
+          restDates={heatmap.data?.rest_dates}
           activeDays={heatmap.data?.active_days || 0}
           currentStreak={heatmap.data?.current_streak || 0}
           maxStreak={heatmap.data?.max_streak || 0}
@@ -244,6 +263,9 @@ export default function UserProfilePage() {
         />
       )}
 
+      {aggregate.error ? (
+        <ErrorState message="Stats and charts could not be loaded." onRetry={aggregate.refetch} />
+      ) : <>
       <div className={sh.chartsGrid} style={{ marginTop: "24px" }}>
         <GlassCard padded glow fill style={{ position: "relative" }}>
           <div className={sh.title}>📚 Topic Distribution</div>
@@ -319,10 +341,12 @@ export default function UserProfilePage() {
         </GlassCard>
       </div>
 
+      </>}
+
       <div className={`${sh.chartContainer} ${s.row}`}>
         <GlassCard padded glow>
           <div className={sh.title}>📅 Weekly Summary History</div>
-          {sums.loading ? <SkeletonRows count={5} /> : sums.data && sums.data.summaries.length > 0 ? (
+          {sums.error ? <ErrorState message="Weekly history could not be loaded." onRetry={sums.refetch} /> : sums.loading ? <SkeletonRows count={5} /> : sums.data && sums.data.summaries.length > 0 ? (
             <div className={sh.tableWrap}>
               <table className={sh.table} aria-label="Weekly activity summary">
                 <thead>
@@ -454,9 +478,7 @@ export default function UserProfilePage() {
             <GlassCard padded glow>
               <div className={sh.title}>🧠 Revision Bank (SRS)</div>
               <p className={s.settingsBody}>
-                The Spaced Repetition System sends you a daily morning DM with
-                problems due for review and tracks your confidence scores.
-                Unenrolling pauses reminders without deleting your data.
+                Off by default. Enable the Revision Bank to track confidence and receive a morning Discord message when reviews are due. Turning it off keeps your review history.
               </p>
               <div className={s.fieldRow} style={{ alignItems: "center", gap: 16 }}>
                 <span style={{

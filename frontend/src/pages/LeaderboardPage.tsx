@@ -79,9 +79,13 @@ export default function LeaderboardPage() {
                 {data.entries.map((e) => (
                   <tr
                     key={e.user_id}
-                    onClick={() => nav(`/u/${e.username || e.user_id}`)}
+                    onClick={() => nav(`/u/${e.username || e.user_id}`, { state: { leaderboardEntry: e } })}
                     tabIndex={0}
-                    onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") nav(`/u/${e.username || e.user_id}`); }}
+                    onKeyDown={(ev) => {
+                      if (ev.target !== ev.currentTarget || !["Enter", " "].includes(ev.key)) return;
+                      ev.preventDefault();
+                      nav(`/u/${e.username || e.user_id}`, { state: { leaderboardEntry: e } });
+                    }}
                   >
                     <td>
                       {e.rank <= 3 ? (
@@ -91,7 +95,7 @@ export default function LeaderboardPage() {
                       )}
                     </td>
                     <td>
-                      <Link to={`/u/${e.username || e.user_id}`} className={s.username} onClick={(ev) => ev.stopPropagation()}>
+                      <Link to={`/u/${e.username || e.user_id}`} state={{ leaderboardEntry: e }} className={s.username} onClick={(ev) => ev.stopPropagation()}>
                         {e.discord_username || `User ${e.user_id}`}
                       </Link>
                     </td>

@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import GlassCard from "./GlassCard";
 import s from "./Heatmap.module.css";
 
 interface HeatmapProps {
   data: Record<string, number>;
-  restDates?: Set<string>;
+  restDates?: readonly string[];
   activeDays: number;
   currentStreak: number;
   maxStreak: number;
@@ -26,9 +26,13 @@ const formatDate = (d: Date): string => {
   return `${y}-${m}-${day}`;
 };
 
-const Heatmap: React.FC<HeatmapProps> = ({ data, restDates, activeDays, currentStreak, maxStreak, loading }) => {
-  // Recomputes if the component re-renders past midnight (todayKey changes).
-  const todayKey = new Date().toDateString();
+const monthLabel = new Intl.DateTimeFormat(undefined, { month: "short" });
+const dayLabel = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+
+// Keep pointer movement out of the 365-cell render path.
+const CalendarGrid = memo(function CalendarGrid({ data, restDates, activeDays, todayKey }:
+  Pick<HeatmapProps, "data" | "restDates" | "activeDays"> & { todayKey: string }) {
+  const rest = new Set(restDates);
   const { months, weekdays } = useMemo(() => {
     const today = new Date();
     const startDate = new Date();
@@ -43,7 +47,7 @@ const Heatmap: React.FC<HeatmapProps> = ({ data, restDates, activeDays, currentS
 
     const monthGroups: { month: string; dates: (Date | null)[]; year: number; monthNum: number }[] = [];
     dates.forEach((date) => {
-      const monthStr = date.toLocaleString("default", { month: "short" });
+      const monthStr = monthLabel.format(date);
       const year = date.getFullYear();
       const monthNum = date.getMonth();
       let group = monthGroups.find((g) => g.month === monthStr && g.year === year);
@@ -58,8 +62,43 @@ const Heatmap: React.FC<HeatmapProps> = ({ data, restDates, activeDays, currentS
     return { months: monthGroups, weekdays: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] };
   }, [todayKey]);
 
+  return (
+    <div className={s.grid} role="grid" aria-label={`Activity heatmap, ${activeDays} active days in the last year`}>
+      <div className={s.weekdays}>
+        {weekdays.map((day, i) => (
+          <div key={i} className={s.weekday}>{i % 2 === 1 ? day : ""}</div>
+        ))}
+      </div>
+      {months.map((month, mIdx) => (
+        <div key={mIdx} className={s.month}>
+          <div className={s.monthLabel}>{month.month}</div>
+          <div className={s.cells}>
+            {month.dates.map((date, dIdx) => {
+              if (!date) return <div key={`empty-${dIdx}`} className={s.tile} style={{ background: "transparent", cursor: "default" }} />;
+              const dateStr = formatDate(date);
+              const isRest = rest.has(dateStr);
+              const count = data[dateStr] || 0;
+              const formattedDate = dayLabel.format(date);
+              const tipText = isRest ? `😴 Rest Day · ${formattedDate}` : `${count} question${count === 1 ? "" : "s"} on ${formattedDate}`;
+              const tier = isRest ? s.tileRest : levelClass(count);
+              return (
+                <div
+                  key={dateStr}
+                  data-tip={tipText}
+                  role="gridcell"
+                  aria-label={tipText}
+                  className={`${s.tile} ${tier}${(count > 0 || isRest) ? ` ${s.tileActive}` : ""}`}
+                />
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+});
 
-
+const Heatmap: React.FC<HeatmapProps> = ({ data, restDates, activeDays, currentStreak, maxStreak, loading }) => {
   // Floating tooltip state — event-delegated from the scroll container so we
   // never create 365 individual event listeners.
   const [hoverTip, setHoverTip] = useState<{ text: string; x: number; y: number } | null>(null);
@@ -99,38 +138,7 @@ const Heatmap: React.FC<HeatmapProps> = ({ data, restDates, activeDays, currentS
           }}
           onMouseLeave={() => setHoverTip(null)}
         >
-          <div className={s.grid} role="grid" aria-label={`Activity heatmap, ${activeDays} active days in the last year`}>
-            <div className={s.weekdays}>
-              {weekdays.map((day, i) => (
-                <div key={i} className={s.weekday}>{i % 2 === 1 ? day : ""}</div>
-              ))}
-            </div>
-            {months.map((month, mIdx) => (
-              <div key={mIdx} className={s.month}>
-                <div className={s.monthLabel}>{month.month}</div>
-                <div className={s.cells}>
-                  {month.dates.map((date, dIdx) => {
-                    if (!date) return <div key={`empty-${dIdx}`} className={s.tile} style={{ background: "transparent", cursor: "default" }} />;
-                    const dateStr = formatDate(date);
-                    const isRest = restDates?.has(dateStr) ?? false;
-                    const count = data[dateStr] || 0;
-                    const formattedDate = date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-                    const tipText = isRest ? `😴 Rest Day · ${formattedDate}` : `${count} question${count === 1 ? "" : "s"} on ${formattedDate}`;
-                    const tier = isRest ? s.tileRest : levelClass(count);
-                    return (
-                      <div
-                        key={dateStr}
-                        data-tip={tipText}
-                        role="gridcell"
-                        aria-label={tipText}
-                        className={`${s.tile} ${tier}${(count > 0 || isRest) ? ` ${s.tileActive}` : ""}`}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
+          <CalendarGrid data={data} restDates={restDates} activeDays={activeDays} todayKey={new Date().toDateString()} />
         </div>
 
 
