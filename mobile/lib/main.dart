@@ -15,10 +15,7 @@ import 'features/dashboard/presentation/screens/main_shell.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // ── P1: Initialize the disk-backed HTTP cache before any provider
-  //         that may issue a request on startup. This makes the very
-  //         first GET served from the previous session's cache
-  //         (cold-start time-to-first-byte ≈ 1ms).
+  // Only public leaderboard responses use the disk cache.
   await CacheConfig.init();
 
   final storage = SecureStorage();
@@ -111,6 +108,15 @@ class _AuthGate extends StatelessWidget {
       switchInCurve: Curves.easeOut,
       switchOutCurve: Curves.easeIn,
       child: switch (status) {
+        AuthStatus.verificationFailed => Scaffold(
+          body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('Could not verify your session.'),
+            TextButton(onPressed: context.read<AuthProvider>().init,
+                child: const Text('Retry')),
+            TextButton(onPressed: context.read<AuthProvider>().logout,
+                child: const Text('Sign out')),
+          ])),
+        ),
         AuthStatus.initial        => const _SplashScreen(key: ValueKey('splash')),
         AuthStatus.unauthenticated ||
         AuthStatus.authenticating  => const LoginScreen(key: ValueKey('login')),

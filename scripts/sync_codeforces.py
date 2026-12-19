@@ -22,6 +22,7 @@ import sys
 import json
 import logging
 import requests
+import time
 
 # Ensure project root is on the path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -29,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import psycopg2
 import psycopg2.extras
 from db.database import db_manager
+from utils.upstream_retry import retry_delay
 
 logging.basicConfig(
     level=logging.INFO,
@@ -42,8 +44,15 @@ CF_API_URL = "https://codeforces.com/api/problemset.problems"
 def fetch_codeforces_problems() -> list[dict]:
     """Fetch the full problem list from the Codeforces API."""
     logger.info(f"Fetching problems from {CF_API_URL} ...")
-    resp = requests.get(CF_API_URL, timeout=30)
-    resp.raise_for_status()
+    for attempt in range(3):
+        resp = requests.get(CF_API_URL, timeout=30)
+        delay = retry_delay(resp.status_code, resp.headers.get("Retry-After"), attempt)
+        if delay is None:
+            resp.raise_for_status()
+            break
+        logger.warning("Codeforces HTTP %d, retry in %.1fs", resp.status_code, delay)
+        resp.close()
+        time.sleep(delay)
 
     data = resp.json()
     if data.get("status") != "OK":

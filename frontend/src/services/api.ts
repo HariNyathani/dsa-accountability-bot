@@ -1,3 +1,4 @@
+import { readJson } from "./read";
 /* ──────────────────────────────────────────────────────────────────────────
    Centralized API client — single point of contact with FastAPI backend.
    In dev, Vite proxies /api → http://localhost:8000.
@@ -33,6 +34,11 @@ function toApiError(body: any, res: Response): ApiError {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${BASE}${path}`;
+  if (!init?.method || init.method.toUpperCase() === "GET") {
+    const { response, body } = await readJson(url, init);
+    if (!response.ok) throw toApiError(body, response);
+    return body;
+  }
   const res = await fetch(url, {
     headers: { "Content-Type": "application/json", ...init?.headers },
     credentials: "include",
@@ -47,29 +53,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json();
 }
 
-/**
- * Like `request`, but treats 401/403 as a graceful no-data response (returns null)
- * instead of throwing. Used for publicly-accessible profile endpoints so that
- * unauthenticated visitors never see an auth error in the UI.
- */
-async function publicRequest<T>(path: string, init?: RequestInit): Promise<{ data: T }> {
-  const url = `${BASE}${path}`;
-  const res = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...init?.headers },
-    credentials: "include",
-    ...init,
-  });
-
-  if (!res.ok) {
-    if (res.status === 401 || res.status === 403) {
-      // Return an empty shell so the UI degrades gracefully rather than erroring
-      return { data: null as unknown as T };
-    }
-    const body = await res.json().catch(() => ({}));
-    throw toApiError(body, res);
-  }
-
-  return res.json();
+// Read-only data endpoints, including owner-only progress.
+async function dataRequest<T>(path: string, init?: RequestInit): Promise<{ data: T }> {
+  const { response, body } = await readJson(BASE + path, init);
+  if (!response.ok) throw toApiError(body, response);
+  if (body?.data == null) throw new Error("Missing response data");
+  return body;
 }
 
 // ── Typed endpoint helpers ──────────────────────────────────────────────────
@@ -102,17 +91,17 @@ export const api = {
   health: (init?: RequestInit) => request<APIResponse<HealthCheck>>("/health", init),
   status: (init?: RequestInit) => request<APIResponse<SystemStatus>>("/status", init),
 
-  // Users — public profile endpoints use publicRequest so guests never see auth errors
+  // User profile and progress
   users: (page = 1, perPage = 50, init?: RequestInit) =>
     request<PaginatedResponse<UserBase>>(`/users?page=${page}&per_page=${perPage}`, init),
-  user: (id: string, init?: RequestInit) => publicRequest<UserDetail>(`/users/${id}`, init),
-  userStats: (id: string, init?: RequestInit) => publicRequest<UserStats>(`/users/${id}/stats`, init),
-  userStreak: (id: string, init?: RequestInit) => publicRequest<UserStreak>(`/users/${id}/streak`, init),
-  userTopics: (id: string, init?: RequestInit) => publicRequest<UserTopics>(`/users/${id}/topics`, init),
-  userDifficulty: (id: string, init?: RequestInit) => publicRequest<UserDifficulty>(`/users/${id}/difficulty`, init),
-  userActivity: (id: string, init?: RequestInit) => publicRequest<UserActivityResponse>(`/users/${id}/activity`, init),
-  heatmap: (id: string, init?: RequestInit) => publicRequest<HeatmapResponse>(`/users/${id}/heatmap`, init),
-  dashboardAggregate: (id: string, init?: RequestInit) => publicRequest<DashboardAggregateResponse>(`/users/${id}/dashboard-aggregate`, init),
+  user: (id: string, init?: RequestInit) => dataRequest<UserDetail>(`/users/${id}`, init),
+  userStats: (id: string, init?: RequestInit) => dataRequest<UserStats>(`/users/${id}/stats`, init),
+  userStreak: (id: string, init?: RequestInit) => dataRequest<UserStreak>(`/users/${id}/streak`, init),
+  userTopics: (id: string, init?: RequestInit) => dataRequest<UserTopics>(`/users/${id}/topics`, init),
+  userDifficulty: (id: string, init?: RequestInit) => dataRequest<UserDifficulty>(`/users/${id}/difficulty`, init),
+  userActivity: (id: string, init?: RequestInit) => dataRequest<UserActivityResponse>(`/users/${id}/activity`, init),
+  heatmap: (id: string, init?: RequestInit) => dataRequest<HeatmapResponse>(`/users/${id}/heatmap`, init),
+  dashboardAggregate: (id: string, init?: RequestInit) => dataRequest<DashboardAggregateResponse>(`/users/${id}/dashboard-aggregate`, init),
 
   // Username (vanity handle)
   checkUsername: (username: string, init?: RequestInit) =>

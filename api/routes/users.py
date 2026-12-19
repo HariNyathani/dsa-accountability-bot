@@ -190,7 +190,7 @@ async def list_users(
                 user_id=str(u["user_id"]),
                 discord_username=u.get("discord_username"),
                 username=u.get("username"),
-                email=u.get("email"),
+                email=None,  # Directory entries never include contact details.
                 timezone=u.get("timezone", "Asia/Kolkata"),
                 is_active=bool(u.get("is_active", 1)),
                 created_at=u.get("created_at"),
@@ -266,14 +266,13 @@ async def update_username_route(payload: UsernameUpdateRequest, current_user = D
 
 # ── Single User ──────────────────────────────────────────────────────────────
 
-@cached_route(60)
 @router.get(
     "/{identifier}",
     response_model=APIResponse[UserDetail],
     summary="Get user details",
     description="Returns full user profile. Accepts numeric Discord ID or vanity username. Public access; personal fields redacted for non-owners.",
 )
-async def get_user(identifier: str, current_user = Depends(get_current_user), _cache: None = Depends(public_cache)):
+async def get_user(identifier: str, current_user = Depends(get_current_user)):
     return await _get_user_response(identifier, current_user)
 
 
@@ -372,16 +371,23 @@ async def update_srs_enrollment(
 
 # ── Dashboard Aggregate ──────────────────────────────────────────────────────
 
-@cached_route(60)
+async def owned_progress(user_id: str, current_user=Depends(get_current_user)) -> dict:
+    """Authorize both Discord IDs and vanity aliases before loading progress."""
+    _require_auth(current_user)
+    if user_id.isdigit() and len(user_id) >= 17:
+        _verify_owner(user_id, current_user)
+    resolved = await _get_user_or_404(user_id)
+    _verify_owner(str(resolved["user_id"]), current_user)
+    return resolved
+
+
 @router.get(
     "/{user_id}/dashboard-aggregate",
     response_model=APIResponse[DashboardAggregateResponse],
     summary="Get combined dashboard data",
-    description="Returns topics, difficulty, and stats in a single pass. Publicly accessible without authentication.",
+    description="Returns topics, difficulty, and stats in a single pass. Owner only.",
 )
-async def get_dashboard_aggregate(user_id: str, _cache: None = Depends(public_cache)):
-    # Public route — no auth required
-    resolved = await _get_user_or_404(user_id)
+async def get_dashboard_aggregate(user_id: str, resolved: dict = Depends(owned_progress)):
     uid_int = resolved["user_id"]
 
     logs = await database.get_progress_logs(uid_int)
@@ -499,11 +505,9 @@ async def get_dashboard_aggregate(user_id: str, _cache: None = Depends(public_ca
     "/{user_id}/stats",
     response_model=APIResponse[UserStats],
     summary="Get user stats",
-    description="Returns aggregate statistics: messages, consistency, streak, today's status. Publicly accessible without authentication.",
+    description="Returns aggregate statistics: messages, consistency, streak, today's status. Owner only.",
 )
-async def get_user_stats(user_id: str):
-    # Public route — no auth required
-    resolved = await _get_user_or_404(user_id)
+async def get_user_stats(user_id: str, resolved: dict = Depends(owned_progress)):
     uid_int = resolved["user_id"]
 
     # Reuse existing handler logic — returns a rich dict
@@ -531,11 +535,9 @@ async def get_user_stats(user_id: str):
     "/{user_id}/streak",
     response_model=APIResponse[UserStreak],
     summary="Get user streak",
-    description="Returns current and longest streak information. Publicly accessible without authentication.",
+    description="Returns current and longest streak information. Owner only.",
 )
-async def get_user_streak(user_id: str):
-    # Public route — no auth required
-    resolved = await _get_user_or_404(user_id)
+async def get_user_streak(user_id: str, resolved: dict = Depends(owned_progress)):
     uid_int = resolved["user_id"]
     streak = await database.get_streak(uid_int)
 
@@ -555,11 +557,9 @@ async def get_user_streak(user_id: str):
     "/{user_id}/topics",
     response_model=APIResponse[UserTopics],
     summary="Get user topic analysis",
-    description="Returns DSA topic frequency analysis for the user's progress logs. Publicly accessible without authentication.",
+    description="Returns DSA topic frequency analysis for the user's progress logs. Owner only.",
 )
-async def get_user_topics(user_id: str):
-    # Public route — no auth required
-    resolved = await _get_user_or_404(user_id)
+async def get_user_topics(user_id: str, resolved: dict = Depends(owned_progress)):
     uid_int = resolved["user_id"]
 
     # Reuse existing handler logic
@@ -584,11 +584,9 @@ async def get_user_topics(user_id: str):
     "/{user_id}/activity",
     response_model=APIResponse[UserActivityResponse],
     summary="Get recent user activity",
-    description="Returns the user's latest progress logs for a timeline feed. Publicly accessible without authentication.",
+    description="Returns the user's latest progress logs for a timeline feed. Owner only.",
 )
-async def get_user_activity(user_id: str, limit: int = Query(10, ge=1, le=50)):
-    # Public route — no auth required
-    resolved = await _get_user_or_404(user_id)
+async def get_user_activity(user_id: str, limit: int = Query(10, ge=1, le=50), resolved: dict = Depends(owned_progress)):
     uid_int = resolved["user_id"]
 
     logs = await database.get_recent_progress_logs(uid_int, limit=limit)
@@ -616,11 +614,9 @@ async def get_user_activity(user_id: str, limit: int = Query(10, ge=1, le=50)):
     "/{user_id}/heatmap",
     response_model=APIResponse[HeatmapResponse],
     summary="Get user heatmap",
-    description="Returns daily question counts for the past year. Publicly accessible without authentication.",
+    description="Returns daily question counts for the past year. Owner only.",
 )
-async def get_user_heatmap_route(user_id: str):
-    # Public route — no auth required
-    resolved = await _get_user_or_404(user_id)
+async def get_user_heatmap_route(user_id: str, resolved: dict = Depends(owned_progress)):
     uid_int = resolved["user_id"]
     data = await database.get_user_heatmap(uid_int)
     return APIResponse(
@@ -640,11 +636,9 @@ async def get_user_heatmap_route(user_id: str):
     "/{user_id}/difficulty",
     response_model=APIResponse[UserDifficulty],
     summary="Get user difficulty stats",
-    description="Returns aggregate counts of easy, medium, hard problems. Publicly accessible without authentication.",
+    description="Returns aggregate counts of easy, medium, hard problems. Owner only.",
 )
-async def get_user_difficulty(user_id: str):
-    # Public route — no auth required
-    resolved = await _get_user_or_404(user_id)
+async def get_user_difficulty(user_id: str, resolved: dict = Depends(owned_progress)):
     uid_int = resolved["user_id"]
     from handlers.summary_handler import get_difficulty_summary
     diff_data = await get_difficulty_summary(uid_int)

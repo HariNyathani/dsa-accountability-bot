@@ -10,6 +10,7 @@ import logging
 import asyncio
 import json
 import threading
+import time
 from typing import Optional, List
 
 import psycopg2
@@ -22,6 +23,17 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 
 from psycopg2.pool import ThreadedConnectionPool
 from contextlib import contextmanager
+
+class DatabaseUnavailable(RuntimeError):
+    """A connection could not be used. Never replay a transaction body."""
+
+
+def _connection_failure(exc):
+    return (isinstance(exc, (psycopg2.InterfaceError, psycopg2.pool.PoolError))
+            or (exc.pgcode or "").startswith("08")
+            or (not exc.pgcode and isinstance(exc, psycopg2.OperationalError))
+            or (not exc.pgcode and "could not send data to server" in str(exc).lower()))
+
 
 class DatabaseManager:
     def __init__(self, dsn):
@@ -36,7 +48,11 @@ class DatabaseManager:
                 return
             if not self.dsn:
                 raise RuntimeError("Database connection pool is not initialized (DATABASE_URL may be missing).")
-            self.pool = ThreadedConnectionPool(5, 25, self.dsn)
+            self.pool = ThreadedConnectionPool(
+                5, 25, self.dsn, connect_timeout=5, keepalives=1,
+                keepalives_idle=30, keepalives_interval=10, keepalives_count=3,
+                tcp_user_timeout=8000,
+            )
 
     @contextmanager
     def get_connection(self):
@@ -45,12 +61,38 @@ class DatabaseManager:
         pool = self.pool
         if pool is None:
             raise RuntimeError("Database connection pool failed to initialize.")
-        conn = pool.getconn()
+        # A locally open socket may have expired upstream. Probe inside
+        # the transaction before handing it to a caller, including writers.
+        for attempt in range(2):
+            conn = None
+            try:
+                conn = pool.getconn()
+                with conn.cursor() as cursor:
+                    cursor.execute("SELECT 1")
+                break
+            except psycopg2.Error as exc:
+                if conn is not None:
+                    pool.putconn(conn, close=True)
+                if not _connection_failure(exc):
+                    raise
+                logger.warning("Database checkout failed attempt=%d type=%s",
+                               attempt + 1, type(exc).__name__)
+                if attempt or isinstance(exc, psycopg2.pool.PoolError):
+                    raise DatabaseUnavailable() from exc
+                time.sleep(0.15)
+
+        discard = False
         try:
             with conn:
                 yield conn
+        except psycopg2.Error as exc:
+            if not _connection_failure(exc):
+                raise
+            discard = True
+            raise DatabaseUnavailable() from exc
         finally:
-            pool.putconn(conn)
+            pool.putconn(conn, close=discard or bool(conn.closed))
+
 
 db_manager = DatabaseManager(DATABASE_URL)
 

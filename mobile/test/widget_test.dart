@@ -48,12 +48,13 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final testDirectory = Directory.systemTemp.createTempSync("dsabot_widget_");
     messenger.setMockMethodCallHandler(
         const MethodChannel('plugins.flutter.io/path_provider'),
-        (_) async => Directory.systemTemp.path);
+        (_) async => testDirectory.path);
     messenger.setMockMethodCallHandler(
         const MethodChannel('plugins.flutter.io/path_provider_android'),
-        (_) async => Directory.systemTemp.path);
+        (_) async => testDirectory.path);
     messenger.setMockMethodCallHandler(
         const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
         (_) async => null);

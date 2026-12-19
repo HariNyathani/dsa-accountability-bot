@@ -124,7 +124,7 @@ async def callback(code: str, request: Request, state: str | None = None):
         )
 
         if token_resp.status_code != 200:
-            logger.error("Discord token exchange failed: %s", token_resp.text)
+            logger.error("Discord token exchange failed: %s", token_resp.status_code)
             return _clear_oauth_state(
                 RedirectResponse(url=f"{config.FRONTEND_URL}/?auth_error=token_exchange_failed")
             )
@@ -139,7 +139,7 @@ async def callback(code: str, request: Request, state: str | None = None):
         )
 
         if user_resp.status_code != 200:
-            logger.error("Discord user fetch failed: %s", user_resp.text)
+            logger.error("Discord user fetch failed: %s", user_resp.status_code)
             return _clear_oauth_state(
                 RedirectResponse(url=f"{config.FRONTEND_URL}/?auth_error=user_fetch_failed")
             )
@@ -198,7 +198,7 @@ async def callback(code: str, request: Request, state: str | None = None):
 
 
 # ── Mobile OAuth Callback ────────────────────────────────────────────────────
-# NOTE: You must register https://dsabot.in/api/auth/mobile-callback as an
+# NOTE: You must register https://dsabot.in/auth/mobile-callback as an
 # additional redirect URI in the Discord Developer Portal → OAuth2 → Redirects.
 
 
@@ -232,7 +232,7 @@ async def mobile_callback(code: str, request: Request, state: str | None = None)
         )
 
         if token_resp.status_code != 200:
-            logger.error("Discord token exchange failed (mobile): %s", token_resp.text)
+            logger.error("Discord token exchange failed (mobile): %s", token_resp.status_code)
             return _clear_oauth_state(
                 RedirectResponse(url=f"{config.FRONTEND_URL}/?auth_error=token_exchange_failed")
             )
@@ -247,7 +247,7 @@ async def mobile_callback(code: str, request: Request, state: str | None = None)
         )
 
         if user_resp.status_code != 200:
-            logger.error("Discord user fetch failed (mobile): %s", user_resp.text)
+            logger.error("Discord user fetch failed (mobile): %s", user_resp.status_code)
             return _clear_oauth_state(
                 RedirectResponse(url=f"{config.FRONTEND_URL}/?auth_error=user_fetch_failed")
             )
@@ -419,17 +419,14 @@ async def get_me(request: Request):
     if user.avatar:
         avatar_url = f"https://cdn.discordapp.com/avatars/{user.id}/{user.avatar}.png?size=128"
 
-    # Look up vanity handle from the database
-    from db.database import get_user
-    db_user = await get_user(int(user.id))
-    profile_handle = db_user.get("username") if db_user else None
-
+    # Profile links already support numeric IDs. Session restoration must
+    # not touch PostgreSQL (get_user can even provision missing rows).
     return {
         "authenticated": True,
         "user": {
             "id": user.id,
             "username": user.username,
-            "profile_handle": profile_handle,
+            "profile_handle": None,
             "avatar": user.avatar,
             "avatar_url": avatar_url,
             "discriminator": user.discriminator,

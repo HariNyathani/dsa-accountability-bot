@@ -30,6 +30,8 @@ PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+from utils.upstream_retry import retry_delay
+
 # ── Logging ──────────────────────────────────────────────────────────────────
 logging.basicConfig(
     level=logging.INFO,
@@ -83,11 +85,16 @@ async def fetch_problems(session: aiohttp.ClientSession, skip: int, limit: int) 
         "User-Agent": "Mozilla/5.0 (compatible; DSA-Bot-Sync/1.0)",
     }
 
-    async with session.post(LEETCODE_GRAPHQL_URL, json=payload, headers=headers) as resp:
-        if resp.status != 200:
-            text = await resp.text()
-            raise RuntimeError(f"LeetCode API returned HTTP {resp.status}: {text[:300]}")
-        return await resp.json()
+    for attempt in range(3):
+        async with session.post(LEETCODE_GRAPHQL_URL, json=payload, headers=headers) as resp:
+            if resp.status == 200:
+                return await resp.json()
+            delay = retry_delay(resp.status, resp.headers.get("Retry-After"), attempt)
+            if delay is None:
+                raise RuntimeError(f"LeetCode API returned HTTP {resp.status}")
+            logger.warning("LeetCode HTTP %d, retry in %.1fs", resp.status, delay)
+        await asyncio.sleep(delay)
+
 
 async def sync():
     """Main sync routine: paginate through LeetCode problems and upsert into Postgres."""
@@ -120,7 +127,7 @@ async def sync():
     total_upserted = 0
     skip = 0
 
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
         # First request to discover total problem count
         data = await fetch_problems(session, skip=0, limit=BATCH_SIZE)
         total_available = data["data"]["problemsetQuestionList"]["total"]

@@ -90,7 +90,8 @@ async def test_get_user(seeded_client):
 
 
 @pytest.mark.asyncio
-async def test_user_stats(seeded_client):
+async def test_user_stats(app, seeded_client):
+    _authenticate_as(app, "123456789012345678")
     r = await seeded_client.get("/users/123456789012345678/stats")
     assert r.status_code == 200
     d = r.json()["data"]
@@ -99,7 +100,8 @@ async def test_user_stats(seeded_client):
 
 
 @pytest.mark.asyncio
-async def test_user_streak(seeded_client):
+async def test_user_streak(app, seeded_client):
+    _authenticate_as(app, "123456789012345678")
     r = await seeded_client.get("/users/123456789012345678/streak")
     assert r.status_code == 200
     d = r.json()["data"]
@@ -107,7 +109,8 @@ async def test_user_streak(seeded_client):
 
 
 @pytest.mark.asyncio
-async def test_user_topics(seeded_client):
+async def test_user_topics(app, seeded_client):
+    _authenticate_as(app, "123456789012345678")
     r = await seeded_client.get("/users/123456789012345678/topics")
     assert r.status_code == 200
     d = r.json()["data"]
@@ -161,7 +164,8 @@ async def test_analytics_activity(seeded_client):
 # ── Summaries ────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_summaries(seeded_client):
+async def test_summaries(app, seeded_client):
+    _authenticate_as(app, "123456789012345678")
     r = await seeded_client.get("/summaries/123456789012345678")
     assert r.status_code == 200
     d = r.json()["data"]
@@ -169,7 +173,8 @@ async def test_summaries(seeded_client):
 
 
 @pytest.mark.asyncio
-async def test_weekly_report(seeded_client):
+async def test_weekly_report(app, seeded_client):
+    _authenticate_as(app, "123456789012345678")
     r = await seeded_client.get("/weekly-report/123456789012345678")
     assert r.status_code == 200
     assert r.json()["data"]["current_streak"] == 0
@@ -177,7 +182,8 @@ async def test_weekly_report(seeded_client):
 
 
 @pytest.mark.asyncio
-async def test_summaries_404(client):
+async def test_summaries_404(app, client):
+    _authenticate_as(app, "123456789012345678")
     r = await client.get("/summaries/12345")
     assert r.status_code == 404
 

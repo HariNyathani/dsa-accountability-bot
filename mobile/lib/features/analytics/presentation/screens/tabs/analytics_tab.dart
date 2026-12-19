@@ -105,9 +105,11 @@ class AnalyticsTab extends StatelessWidget {
                                     ),
                                   ),
                                   const SizedBox(height: 2),
-                                  isLoading || heatmap == null
+                                  isLoading
                                       ? const SkeletonLine(
                                           width: 90, height: 12)
+                                      : heatmap == null
+                                      ? const Text('Activity unavailable')
                                       : Text(
                                           '${heatmap.activeDays} active days',
                                           style: theme
@@ -124,7 +126,12 @@ class AnalyticsTab extends StatelessWidget {
                           const SizedBox(height: 24),
 
                           // The real heatmap grid.
-                          OneMonthHeatmap(
+                          if (!isLoading && heatmap == null)
+                            TextButton(
+                              onPressed: context.read<ProgressProvider>().fetchAll,
+                              child: const Text('Retry activity'),
+                            )
+                          else OneMonthHeatmap(
                             dates: heatmap?.dates ?? const {},
                             restDates: heatmap?.restDates ?? const [],
                             isLoading: isLoading,

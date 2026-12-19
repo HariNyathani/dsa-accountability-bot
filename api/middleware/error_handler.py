@@ -9,6 +9,7 @@ import logging
 import time
 import traceback
 
+from db.database import DatabaseUnavailable
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -58,6 +59,14 @@ def _error_body(error: str, detail: str | None = None) -> dict:
 
 def register_error_handlers(app: FastAPI) -> None:
     """Attach all exception handlers to the FastAPI app."""
+
+    @app.exception_handler(DatabaseUnavailable)
+    async def unavailable(request: Request, exc: DatabaseUnavailable):
+        logger.warning("Database unavailable method=%s route=%s cause=%s",
+                       request.method, getattr(request.scope.get("route"), "path", "?"),
+                       type(exc.__cause__).__name__)
+        return JSONResponse(status_code=503, headers={"Cache-Control": "no-store"},
+                            content=_error_body("Database temporarily unavailable"))
 
     @app.exception_handler(APIError)
     async def api_error_handler(request: Request, exc: APIError):

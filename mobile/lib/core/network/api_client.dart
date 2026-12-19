@@ -7,25 +7,11 @@ import 'cache_config.dart';
 /// Centralized HTTP client layer targeting the DSA Accountability FastAPI
 /// backend.
 ///
-/// ### Interceptor stack (order matters)
-/// 1. **Token injector** — reads the cached JWT from [SecureStorage] and
-///    adds it as `Authorization: Bearer <token>` to every outgoing
-///    request. Runs first so the cache interceptor can hash the full
-///    headers (sans the auth header, see [CacheConfig]).
-/// 2. **Cache interceptor** — implements stale-while-revalidate via
-///    [CacheConfig]. GET responses are served from a Hive-backed
-///    on-disk store instantly, while a background revalidation keeps
-///    the payload fresh.
-///
-/// ### Usage
-/// Direct Dio calls remain supported. Pass a [CacheOptions] override via
-/// `options.extra['cache']` to bypass or force-refresh an individual
-/// request (e.g. pull-to-refresh on the dashboard).
+/// Only public rankings may use the shared disk cache. Private requests
+/// must never fall back to a previous account's stored response.
 class ApiClient {
-  ApiClient({required SecureStorage storage, Dio? dio})
-      : _storage = storage,
-        // ignore: prefer_initializing_formals
-        dio = dio ??
+  ApiClient({required this._storage, Dio? dio})
+      : dio = dio ??
             Dio(
               BaseOptions(
                 baseUrl: baseUrl,
@@ -61,18 +47,15 @@ class ApiClient {
       ),
     );
 
-    // 2. Cache interceptor (stale-while-revalidate). Per-request
-    //    overrides are picked up from `options.extra['cache']`.
+    // The cache interceptor reads the policy set by _onRequest.
     dio.interceptors.add(
       DioCacheInterceptor(options: _globalCacheOptions),
     );
   }
 
-  /// Global cache options. Acts as the default for every request; can
-  /// be overridden per-request by setting
-  /// `RequestOptions.extra['cache']` to a [CacheOptions] instance.
+  /// Fail closed if a request has no explicit policy.
   CacheOptions get _globalCacheOptions =>
-      CacheConfig.defaultOptionsFor('');
+      CacheConfig.noCacheFor('');
 
   Future<void> _onRequest(
     RequestOptions options,
@@ -83,10 +66,11 @@ class ApiClient {
       options.headers['Authorization'] = 'Bearer $token';
     }
 
-    // Attach the path-specific cache policy as the default for this
-    // request. If a caller already provided a [CacheOptions] in
-    // `extra['cache']`, respect their override.
-    options.extra['cache'] ??= CacheConfig.defaultOptionsFor(options.path);
+    final path = options.uri.path;
+    final policy = path == '/leaderboard' || path.startsWith('/leaderboard/')
+        ? CacheConfig.defaultOptionsFor(path)
+        : CacheConfig.noCacheFor(path);
+    options.extra.addAll(policy.toExtra());
 
     handler.next(options);
   }

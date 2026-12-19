@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { useParams, BrowserRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider } from "./contexts/AuthContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Layout from "./components/Layout";
@@ -13,6 +13,11 @@ const MyDashboardPage = lazy(() => import("./pages/MyDashboardPage"));
 const AdminPage = lazy(() => import("./pages/AdminPage"));
 const RevisionBankPage = lazy(() => import("./pages/RevisionBankPage"));
 
+function ProfileRoute() {
+  const { identifier, userId } = useParams();
+  return <UserProfilePage key={identifier ?? userId} />;
+}
+
 export default function App() {
   return (
     <ThemeProvider>
@@ -24,8 +29,8 @@ export default function App() {
                 <Route index element={<DashboardPage />} />
                 <Route path="leaderboard" element={<LeaderboardPage />} />
                 <Route path="analytics" element={<AnalyticsPage />} />
-                <Route path="users/:userId" element={<UserProfilePage />} />
-                <Route path="u/:identifier" element={<UserProfilePage />} />
+                <Route path="users/:userId" element={<ProfileRoute />} />
+                <Route path="u/:identifier" element={<ProfileRoute />} />
 
                 <Route path="me" element={<MyDashboardPage />} />
                 <Route path="revision" element={<RevisionBankPage />} />

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -11,6 +12,7 @@ import '../../../../core/storage/secure_storage.dart';
 enum AuthStatus {
   /// App launched; token check has not yet completed.
   initial,
+  verificationFailed,
 
   /// A login request is in-flight.
   authenticating,
@@ -25,7 +27,7 @@ enum AuthStatus {
 /// Reactive state controller for the authentication lifecycle.
 ///
 /// On [init], reads [SecureStorage] for a cached JWT and user ID. If both are
-/// found, transitions to [AuthStatus.authenticated]. Otherwise, checks for a
+/// found, verifies identity with the API. Otherwise, checks for a
 /// cold-start deep link that may carry a token from a just-completed OAuth
 /// flow before falling back to [AuthStatus.unauthenticated].
 ///
@@ -38,8 +40,45 @@ enum AuthStatus {
 /// A safety timeout ensures the UI never gets permanently stuck in the
 /// [AuthStatus.authenticating] spinner if the callback never arrives.
 class AuthProvider extends ChangeNotifier {
-  AuthProvider({required this._storage})
-      : _appLinks = AppLinks();
+  AuthProvider({required this._storage, Dio? verifier})
+      : _verifier = verifier ?? Dio(BaseOptions(
+          baseUrl: ApiClient.baseUrl,
+          connectTimeout: const Duration(seconds: 8),
+          receiveTimeout: const Duration(seconds: 8),
+        )),
+        _appLinks = AppLinks();
+
+  final Dio _verifier;
+  int _generation = 0;
+  bool _disposed = false;
+
+  Future<void> _verify(String token, String expectedId) async {
+    final generation = ++_generation;
+    try {
+      final result = await _verifier.get('/auth/me',
+          options: Options(
+            followRedirects: false,
+            headers: {'Authorization': 'Bearer $token'},
+            validateStatus: (status) => status == 200 || status == 401,
+          ));
+      if (_disposed || generation != _generation) return;
+      if (result.statusCode == 401) {
+        await logout();
+        return;
+      }
+      final data = result.data;
+      if (data is! Map || data['authenticated'] != true ||
+          data['user']?['id'] != expectedId) {
+        throw const FormatException('Unverified identity');
+      }
+      _userId = expectedId;
+      _status = AuthStatus.authenticated;
+    } catch (_) {
+      if (_disposed || generation != _generation) return;
+      _status = AuthStatus.verificationFailed;
+    }
+    notifyListeners();
+  }
 
   final SecureStorage _storage;
   final AppLinks _appLinks;
@@ -69,15 +108,16 @@ class AuthProvider extends ChangeNotifier {
   ///    (the app may have been launched by a `dsabot://` intent).
   /// 3. Starts the runtime deep link stream listener for warm-start events.
   Future<void> init() async {
+    _status = AuthStatus.initial;
+    notifyListeners();
     // ── 1. Check secure storage for a cached session. ──────────────────
     final token = await _storage.readToken();
     final storedUserId = await _storage.readUserId();
 
     if (token != null && token.isNotEmpty &&
         storedUserId != null && storedUserId.isNotEmpty) {
-      _userId = storedUserId;
-      _status = AuthStatus.authenticated;
-      notifyListeners();
+      await _verify(token, storedUserId);
+      if (_disposed) return;
       _startDeepLinkListener();
       return;
     }
@@ -90,7 +130,7 @@ class AuthProvider extends ChangeNotifier {
         return;
       }
     } catch (e) {
-      debugPrint('[AuthProvider] Cold-start link check failed: $e');
+      debugPrint('[AuthProvider] Cold-start link check failed');
     }
 
     // ── 3. No session and no cold-start link — unauthenticated. ────────
@@ -114,12 +154,12 @@ class AuthProvider extends ChangeNotifier {
         try {
           await _handleDeepLink(uri);
         } catch (e) {
-          debugPrint('[AuthProvider] Deep link processing error: $e');
+          debugPrint('[AuthProvider] Deep link processing error');
           _resetToUnauthenticated();
         }
       },
       onError: (Object error) {
-        debugPrint('[AuthProvider] Deep link stream error: $error');
+        debugPrint('[AuthProvider] Deep link stream error');
       },
     );
   }
@@ -134,7 +174,7 @@ class AuthProvider extends ChangeNotifier {
   /// successfully processed; `false` if the URI was not ours to handle.
   Future<bool> _handleDeepLink(Uri uri) async {
     // Only handle our auth callback scheme + host.
-    if (uri.scheme != 'dsabot' || uri.host != 'auth') return false;
+    if (uri.scheme != 'dsabot' || uri.host != 'auth' || uri.path != '/callback') return false;
 
     final token = uri.queryParameters['token'];
     final deepLinkUserId = uri.queryParameters['user_id'];
@@ -142,7 +182,7 @@ class AuthProvider extends ChangeNotifier {
     if (token == null || token.isEmpty ||
         deepLinkUserId == null || deepLinkUserId.isEmpty) {
       debugPrint('[AuthProvider] Incomplete auth callback — '
-          'missing token or user_id: $uri');
+          'missing token or user_id');
       _resetToUnauthenticated();
       return false;
     }
@@ -157,9 +197,7 @@ class AuthProvider extends ChangeNotifier {
     _cancelAuthTimeout();
     await _storage.saveToken(token);
     await _storage.saveUserId(newUserId);
-    _userId = newUserId;
-    _status = AuthStatus.authenticated;
-    notifyListeners();
+    await _verify(token, newUserId);
   }
 
   /// Gracefully abort auth, clear partial state, and reset the UI.
@@ -218,13 +256,14 @@ class AuthProvider extends ChangeNotifier {
       await launchUrl(url, mode: LaunchMode.externalApplication);
       _startAuthTimeout();
     } catch (e) {
-      debugPrint('[AuthProvider] Browser launch failed: $e');
+      debugPrint('[AuthProvider] Browser launch failed');
       _resetToUnauthenticated();
     }
   }
 
   /// Clear all cached credentials and return to the unauthenticated gate.
   Future<void> logout() async {
+    ++_generation;
     await _storage.clearToken();
     await _storage.clearUserId();
     _userId = null;
@@ -234,6 +273,8 @@ class AuthProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _verifier.close(force: true);
     _deepLinkSub?.cancel();
     _cancelAuthTimeout();
     super.dispose();

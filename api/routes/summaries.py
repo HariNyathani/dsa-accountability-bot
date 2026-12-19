@@ -8,30 +8,18 @@ GET /weekly-report/{user_id}  — current / last-week live report
 import logging
 from collections import Counter
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
-from api.middleware.error_handler import NotFoundError
+from api.routes.users import owned_progress
 from api.schemas.common import APIResponse
 from api.schemas.summaries import SummaryHistory, WeeklyReport, WeeklySummary
 from db import database
 from utils.streak_utils import recalculate_streak
 from utils.time_utils import last_week_boundaries, week_boundaries
-import re
 
 logger = logging.getLogger("dsa_bot.api.summaries")
 
 router = APIRouter(tags=["Summaries"])
-
-
-async def _ensure_user(user_id: str) -> dict:
-    """Resolve numeric Discord ID or vanity handle to a user dict."""
-    if re.fullmatch(r'\d{17,21}', user_id):
-        user = await database.get_user(int(user_id))
-    else:
-        user = await database.get_user_by_username(user_id)
-    if not user:
-        raise NotFoundError("User", user_id)
-    return user
 
 
 @router.get(
@@ -39,8 +27,7 @@ async def _ensure_user(user_id: str) -> dict:
     response_model=APIResponse[SummaryHistory],
     summary="Weekly summary history",
 )
-async def get_summaries(user_id: str):
-    resolved = await _ensure_user(user_id)
+async def get_summaries(user_id: str, resolved: dict = Depends(owned_progress)):
     uid_int = resolved["user_id"]
     import asyncio
     import psycopg2.extras
@@ -84,9 +71,9 @@ async def get_summaries(user_id: str):
 )
 async def get_weekly_report(
     user_id: str,
+    resolved: dict = Depends(owned_progress),
     week: str = Query("last", description="'current' or 'last'"),
 ):
-    resolved = await _ensure_user(user_id)
     uid_int = resolved["user_id"]
     if week == "current":
         ws, we = week_boundaries()

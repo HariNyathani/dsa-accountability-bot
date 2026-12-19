@@ -31,14 +31,14 @@ export default function UserProfilePage() {
   const validId = /^\d{17,19}$/.test(uid) || /^[a-z0-9_]{4,20}$/.test(uid);
 
   const user = useApi((signal) => api.user(uid, { signal }), [uid], validId);
-  const stats = useApi((signal) => api.userStats(uid, { signal }), [uid], validId);
-  const aggregate = useApi((signal) => api.dashboardAggregate(uid, { signal }), [uid], validId);
-  const heatmap = useApi((signal) => api.heatmap(uid, { signal }), [uid], validId);
-  const sums = useApi((signal) => api.summaries(uid, { signal }), [uid], validId);
-
   const resolvedUserId = user.data?.user_id || "";
   const isOwner = !authLoading && authenticated && !!resolvedUserId && authUser?.id === resolvedUserId;
   const isPublicGuest = !authLoading && !isOwner;
+
+  const stats = useApi((signal) => api.userStats(uid, { signal }), [uid], validId && isOwner);
+  const aggregate = useApi((signal) => api.dashboardAggregate(uid, { signal }), [uid], validId && isOwner);
+  const heatmap = useApi((signal) => api.heatmap(uid, { signal }), [uid], validId && isOwner);
+  const sums = useApi((signal) => api.summaries(uid, { signal }), [uid], validId && isOwner);
 
   const [emailInput, setEmailInput] = useState("");
   const [emailSaving, setEmailSaving] = useState(false);
@@ -219,6 +219,7 @@ export default function UserProfilePage() {
         </div>
       </GlassCard>
 
+      {isOwner && <>
       {stats.loading ? <SkeletonCards count={6} /> : ss && (
         <div className={sh.statsGrid} style={{ marginBottom: "24px" }}>
           <StatCard icon="🔥" value={ss.current_streak} label="Current Streak" accent="sage" />
@@ -230,14 +231,18 @@ export default function UserProfilePage() {
         </div>
       )}
 
-      <Heatmap
-        data={heatmap.data?.dates || {}}
-        restDates={new Set(heatmap.data?.rest_dates || [])}
-        activeDays={heatmap.data?.active_days || 0}
-        currentStreak={heatmap.data?.current_streak || 0}
-        maxStreak={heatmap.data?.max_streak || 0}
-        loading={heatmap.loading}
-      />
+      {heatmap.error ? (
+        <ErrorState message="Activity could not be loaded." onRetry={heatmap.refetch} />
+      ) : (
+        <Heatmap
+          data={heatmap.data?.dates || {}}
+          restDates={new Set(heatmap.data?.rest_dates || [])}
+          activeDays={heatmap.data?.active_days || 0}
+          currentStreak={heatmap.data?.current_streak || 0}
+          maxStreak={heatmap.data?.max_streak || 0}
+          loading={heatmap.loading}
+        />
+      )}
 
       <div className={sh.chartsGrid} style={{ marginTop: "24px" }}>
         <GlassCard padded glow fill style={{ position: "relative" }}>
@@ -348,6 +353,8 @@ export default function UserProfilePage() {
           )}
         </GlassCard>
       </div>
+
+      </>}
 
       {isOwner && (
         <>

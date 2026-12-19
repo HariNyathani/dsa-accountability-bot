@@ -5,6 +5,7 @@ Only used when GEMINI_API_KEY is set. Otherwise, gracefully skips.
 Supports both weekly analysis and on-demand insights per user.
 """
 
+import asyncio
 import logging
 from typing import Optional
 import config
@@ -49,7 +50,7 @@ def _get_model():
         _model = genai.GenerativeModel("gemini-3.1-flash-lite")
         return _model
     except Exception as e:
-        logger.error(f"Failed to initialise Gemini model: {e}")
+        logger.error(f"Failed to initialise Gemini model: {type(e).__name__}")
         return None
 
 
@@ -94,8 +95,8 @@ RULES:
 """
 
     try:
-        response = model.generate_content(
-            prompt,
+        response = await asyncio.to_thread(
+            model.generate_content, prompt, request_options={"timeout": 25},
             generation_config={
                 "max_output_tokens": 8192,
                 "temperature": 0.7,
@@ -103,8 +104,7 @@ RULES:
         )
         return _extract_text(response)
     except Exception as e:
-        print("Gemini Error:", e)
-        logger.error(f"AI analysis failed: {e}")
+        logger.error(f"AI analysis failed: {type(e).__name__}")
         return "AI unavailable due to error."
 
 
@@ -164,8 +164,8 @@ RULES:
 """
 
     try:
-        response = model.generate_content(
-            prompt,
+        response = await asyncio.to_thread(
+            model.generate_content, prompt, request_options={"timeout": 25},
             generation_config={
                 "max_output_tokens": 8192,
                 "temperature": 0.7,
@@ -173,6 +173,5 @@ RULES:
         )
         return _extract_text(response)
     except Exception as e:
-        print("Gemini Error:", e)
-        logger.error(f"AI insights failed: {e}")
+        logger.error(f"AI insights failed: {type(e).__name__}")
         return "AI unavailable due to error."

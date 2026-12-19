@@ -47,9 +47,9 @@ def start_api_server(host: str = "0.0.0.0", port: int = 8000, workers: int = 1) 
     app = create_app()
     logger.info("Starting API server on %s:%d (workers=%d) ...", host, port, workers)
     if workers > 1:
-        uvicorn.run(app, host=host, port=port, log_level="info", workers=workers)
+        uvicorn.run(app, host=host, port=port, log_level="info", access_log=False, workers=workers)
     else:
-        uvicorn.run(app, host=host, port=port, log_level="info")
+        uvicorn.run(app, host=host, port=port, log_level="info", access_log=False)
 
 
 def start_api_thread(host: str = "0.0.0.0", port: int = 8000) -> threading.Thread:

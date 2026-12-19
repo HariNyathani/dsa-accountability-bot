@@ -4,23 +4,8 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path_provider/path_provider.dart';
 /// Centralized HTTP cache configuration for [ApiClient].
 ///
-/// Implements **stale-while-revalidate** (SWR) semantics: GET responses
-/// are served from disk-backed cache instantly, and a background
-/// revalidation runs in parallel. Cold-start renders the previous payload
-/// in <1ms while the network call lands in the background.
-///
-/// ### Per-endpoint TTLs
-///   - `/users/{id}/...`           → 30s (live stats)
-///   - `/leaderboard`              → 30s (live rankings)
-///   - `/progress/revision/all`    → 60s (changes per log)
-///   - `/users/.../settings`       → 5min (rarely changes)
-///   - everything else             → 30s default
-///
-/// ### Safety
-/// - 401/403 responses are NEVER cached (token invalidation).
-/// - POST/PUT/DELETE are never cached (default interceptor behavior).
-/// - The cache key excludes the `Authorization` header so user A's cache
-///   entries don't collide with user B's.
+/// Shared disk storage is reserved for public rankings. The URL key
+/// cannot distinguish accounts, so ApiClient bypasses it for private data.
 class CacheConfig {
   CacheConfig._();
 

@@ -6,7 +6,9 @@
    • All components can useAuth() to conditionally render personalized content
    ────────────────────────────────────────────────────────────────────────── */
 
+import { readJson } from "../services/read";
 import {
+  Fragment,
   createContext,
   useContext,
   useEffect,
@@ -47,36 +49,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Check for existing session on mount
+  const [failed, setFailed] = useState(false);
+  const [cycle, setCycle] = useState(0);
+
   useEffect(() => {
-    let cancelled = false;
-
-    async function checkSession() {
-      const hasSessionMarker = document.cookie.split("; ").some(
-        (c) => c === "dsa_session_exists=1" || c.startsWith("dsa_session_exists=")
-      );
-      if (!hasSessionMarker) {
-        if (!cancelled) setLoading(false);
-        return;
-      }
-      try {
-        const res = await fetch("/auth/me", { credentials: "include" });
-        if (res.ok) {
-          const data = await res.json();
-          if (!cancelled && data.authenticated && data.user) {
-            setUser(data.user);
-          }
-        }
-      } catch {
-        // Not authenticated or network error — that's fine
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-
-    checkSession();
-    return () => { cancelled = true; };
-  }, []);
+    const controller = new AbortController();
+    const { signal } = controller;
+    readJson("/auth/me", { signal })
+      .then(({ response, body }) => {
+        if (signal.aborted) return;
+        if (response.status === 401) setUser(null);
+        else if (response.ok && body?.authenticated === true && body.user?.id) setUser(body.user);
+        else throw new Error("Session verification failed");
+      })
+      .catch(() => { if (!signal.aborted) setFailed(true); })
+      .finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [cycle]);
 
   const login = useCallback(() => {
     // Redirect to backend auth route which redirects to Discord
@@ -85,14 +74,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
-      await fetch("/auth/logout", {
+      const response = await fetch("/auth/logout", {
         method: "POST",
         credentials: "include",
       });
+      if (!response.ok) throw new Error();
+      setUser(null);
     } catch {
-      // Best-effort
+      window.alert("Sign out failed. Please retry before leaving this device.");
     }
-    setUser(null);
   }, []);
 
   return (
@@ -106,7 +96,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         logout,
       }}
     >
-      {children}
+      {loading ? <main role="status">Checking session…</main> : failed ? (
+        <main role="alert">
+          <p>We couldn’t verify your session. Please check your connection.</p>
+          <button onClick={() => { setLoading(true); setFailed(false); setCycle(c => c + 1); }}>
+            Retry session check
+          </button>
+        </main>
+      ) : <Fragment key={user?.id ?? "guest"}>{children}</Fragment>}
     </AuthContext.Provider>
   );
 }

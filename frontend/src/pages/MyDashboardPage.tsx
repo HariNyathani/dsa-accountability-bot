@@ -145,14 +145,18 @@ export default function MyDashboardPage() {
       )}
 
       {/* Heatmap full width */}
-      <Heatmap
-        data={heatmap.data?.dates || {}}
-        restDates={new Set(heatmap.data?.rest_dates || [])}
-        activeDays={heatmap.data?.active_days || 0}
-        currentStreak={heatmap.data?.current_streak || 0}
-        maxStreak={heatmap.data?.max_streak || 0}
-        loading={heatmap.loading}
-      />
+      {heatmap.error ? (
+        <ErrorState message="Activity could not be loaded." onRetry={heatmap.refetch} />
+      ) : (
+        <Heatmap
+          data={heatmap.data?.dates || {}}
+          restDates={new Set(heatmap.data?.rest_dates || [])}
+          activeDays={heatmap.data?.active_days || 0}
+          currentStreak={heatmap.data?.current_streak || 0}
+          maxStreak={heatmap.data?.max_streak || 0}
+          loading={heatmap.loading}
+        />
+      )}
 
       {/* Bento: QuickLog | Topic | Difficulty */}
       <div className={s.bento}>
