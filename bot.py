@@ -158,8 +158,8 @@ async def on_ready():
     set_bot_ready(True)
     logger.info(f"Bot connected as {bot.user} (ID: {bot.user.id})")
 
-    # Initialise database
-    await database.init_db()
+    # Fallback releases must never provision or migrate tables.
+    await database.verify_existing_schema()
 
     # Start scheduler
     _setup_scheduler()

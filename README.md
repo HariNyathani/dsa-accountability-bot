@@ -319,9 +319,10 @@ cp .env.example .env
 
 ### 4. Initialize the database
 ```bash
-# The bot runs init_postgres.sql automatically on startup.
-# Or run it manually against your PostgreSQL instance:
-psql $DATABASE_URL -f init_postgres.sql
+# This release checks an existing schema at startup. It never runs migrations.
+# Only for a NEW, empty development database, after verifying the libpq
+# service definition and supplying credentials via a protected passfile:
+PGSERVICE=dsabot_empty_dev psql -X -v ON_ERROR_STOP=1 -f init_postgres.sql
 ```
 
 ### 5. Sync problem databases (one-time)

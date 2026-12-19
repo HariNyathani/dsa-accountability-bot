@@ -30,9 +30,9 @@ def create_app() -> FastAPI:
         """Startup / shutdown lifecycle."""
         from db import database as db
         db.db_manager.init_pool()
-        await db.init_db()
+        await db.verify_existing_schema()
         health.set_start_time(time.time())
-        logger.info("API started — database initialised, routes registered.")
+        logger.info("API started — existing schema verified, routes registered.")
         yield
         logger.info("API shutting down.")
 

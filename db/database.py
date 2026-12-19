@@ -21,7 +21,7 @@ logger = logging.getLogger("dsa_bot.database")
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
-from psycopg2.pool import ThreadedConnectionPool
+from db.connection_pool import ConnectionPool
 from contextlib import contextmanager
 
 class DatabaseUnavailable(RuntimeError):
@@ -31,6 +31,7 @@ class DatabaseUnavailable(RuntimeError):
 def _connection_failure(exc):
     return (isinstance(exc, (psycopg2.InterfaceError, psycopg2.pool.PoolError))
             or (exc.pgcode or "").startswith("08")
+            or exc.pgcode in {"57P01", "57P02", "57P03", "57P05"}
             or (not exc.pgcode and isinstance(exc, psycopg2.OperationalError))
             or (not exc.pgcode and "could not send data to server" in str(exc).lower()))
 
@@ -48,11 +49,19 @@ class DatabaseManager:
                 return
             if not self.dsn:
                 raise RuntimeError("Database connection pool is not initialized (DATABASE_URL may be missing).")
-            self.pool = ThreadedConnectionPool(
+            self.pool = ConnectionPool(
                 5, 25, self.dsn, connect_timeout=5, keepalives=1,
                 keepalives_idle=30, keepalives_interval=10, keepalives_count=3,
                 tcp_user_timeout=8000,
             )
+
+    @staticmethod
+    def _release(pool, conn, *, discard=False, failed=False):
+        # Test fixtures and integrations can supply an ordinary psycopg2 pool.
+        if failed and isinstance(pool, ConnectionPool):
+            pool.putconn(conn, close=True, invalidate=True)
+        else:
+            pool.putconn(conn, close=discard or failed or bool(conn.closed))
 
     @contextmanager
     def get_connection(self):
@@ -61,8 +70,9 @@ class DatabaseManager:
         pool = self.pool
         if pool is None:
             raise RuntimeError("Database connection pool failed to initialize.")
-        # A locally open socket may have expired upstream. Probe inside
-        # the transaction before handing it to a caller, including writers.
+
+        # Retry only acquisition and the side-effect-free probe. SELECT 1
+        # opens the transaction, pinning a Supavisor backend until completion.
         for attempt in range(2):
             conn = None
             try:
@@ -70,28 +80,33 @@ class DatabaseManager:
                 with conn.cursor() as cursor:
                     cursor.execute("SELECT 1")
                 break
-            except psycopg2.Error as exc:
+            except BaseException as exc:
+                failed = isinstance(exc, psycopg2.Error) and _connection_failure(exc)
                 if conn is not None:
-                    pool.putconn(conn, close=True)
-                if not _connection_failure(exc):
+                    self._release(pool, conn, discard=True, failed=failed)
+                if not failed:
                     raise
-                logger.warning("Database checkout failed attempt=%d type=%s",
+                logger.warning("DB checkout failed stage=%s attempt=%d type=%s",
+                               "probe" if conn is not None else "connect",
                                attempt + 1, type(exc).__name__)
                 if attempt or isinstance(exc, psycopg2.pool.PoolError):
                     raise DatabaseUnavailable() from exc
                 time.sleep(0.15)
 
-        discard = False
+        # Exactly one entry into application code. A commit failure has an
+        # unknown outcome, so even a transport failure must never replay it.
+        failed = False
         try:
             with conn:
                 yield conn
         except psycopg2.Error as exc:
-            if not _connection_failure(exc):
+            failed = _connection_failure(exc)
+            if not failed:
                 raise
-            discard = True
+            logger.warning("DB transaction interrupted type=%s", type(exc).__name__)
             raise DatabaseUnavailable() from exc
         finally:
-            pool.putconn(conn, close=discard or bool(conn.closed))
+            self._release(pool, conn, failed=failed)
 
 
 db_manager = DatabaseManager(DATABASE_URL)
@@ -100,6 +115,23 @@ async def _run_sync(func, *args, **kwargs):
     return await asyncio.to_thread(func, *args, **kwargs)
 
 # ── Schema ───────────────────────────────────────────────────────────────────
+
+async def verify_existing_schema():
+    """Fail closed if this existing installation lacks required relations."""
+    def check():
+        with db_manager.get_connection() as conn, conn.cursor() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute("""
+                SELECT u.username, s.srs_enrolled, p.platform, p.is_review,
+                       d.posted_flag, t.current_streak, w.week_start,
+                       l.question_id, c.contest_id, r.next_review_at
+                  FROM users u, user_settings s, progress_logs p, daily_status d,
+                       streaks t, weekly_summaries w, leetcode_problems l,
+                       codeforces_problems c, revision_bank r
+                 WHERE FALSE
+            """)
+    await _run_sync(check)
+
 
 async def init_db():
     """Run init_postgres.sql to ensure tables exist."""

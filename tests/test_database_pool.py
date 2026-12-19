@@ -43,8 +43,7 @@ def test_concurrent_first_checkout_creates_only_one_pool(monkeypatch):
             pool_creations.append(pool)
         return pool
 
-    monkeypatch.setattr(database, "SimpleConnectionPool", make_pool, raising=False)
-    monkeypatch.setattr(database, "ThreadedConnectionPool", make_pool, raising=False)
+    monkeypatch.setattr(database, "ConnectionPool", make_pool)
     manager = database.DatabaseManager("isolated-test-placeholder")
 
     def checkout_once(_):
