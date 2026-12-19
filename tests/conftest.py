@@ -98,3 +98,31 @@ async def seeded_client(app):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
+
+
+@pytest.fixture
+def separate_accounts(isolated_test_database_url, monkeypatch):
+    import uuid
+    from psycopg2 import sql
+    from psycopg2.pool import ThreadedConnectionPool
+    from db import database
+    from utils.resolvers import invalidate_all_caches
+
+    # Keep the shared manager identity used by platform resolvers, but
+    # isolate each case from earlier accounts and cached platform metadata.
+    schema = "account_" + uuid.uuid4().hex
+    conn = psycopg2.connect(isolated_test_database_url)
+    try:
+        with conn, conn.cursor() as cur:
+            cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+    finally:
+        conn.close()
+    pool = ThreadedConnectionPool(1, 5, isolated_test_database_url,
+                                  options=f"-c search_path={schema}")
+    monkeypatch.setattr(database.db_manager, "pool", pool)
+    invalidate_all_caches()
+    try:
+        yield
+    finally:
+        invalidate_all_caches()
+        pool.closeall()

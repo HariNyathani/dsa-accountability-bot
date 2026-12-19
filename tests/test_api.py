@@ -10,6 +10,9 @@ import pytest
 from api.middleware.auth import SessionUser, get_current_user
 
 
+pytestmark = pytest.mark.usefixtures("separate_accounts")
+
+
 def _authenticate_as(app, user_id: str) -> None:
     app.dependency_overrides[get_current_user] = lambda: SessionUser(
         id=user_id, username="TestUser"

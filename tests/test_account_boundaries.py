@@ -1,12 +1,5 @@
 """Only run via the identity-checked disposable PostgreSQL fixture in conftest."""
-import uuid
-
-import psycopg2
-from psycopg2 import sql
-from psycopg2.pool import ThreadedConnectionPool
 import pytest
-
-from utils.resolvers import invalidate_all_caches
 
 from api.middleware.auth import create_session_token
 from db import database
@@ -15,26 +8,7 @@ TABLES = ("users", "user_settings", "progress_logs", "daily_status", "streaks",
           "weekly_summaries", "revision_bank")
 
 
-@pytest.fixture(autouse=True)
-def separate_accounts(isolated_test_database_url, monkeypatch):
-    # Keep the shared manager identity used by platform resolvers, but
-    # isolate each case from earlier accounts and cached platform metadata.
-    schema = "account_" + uuid.uuid4().hex
-    conn = psycopg2.connect(isolated_test_database_url)
-    try:
-        with conn, conn.cursor() as cur:
-            cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
-    finally:
-        conn.close()
-    pool = ThreadedConnectionPool(1, 5, isolated_test_database_url,
-                                  options=f"-c search_path={schema}")
-    monkeypatch.setattr(database.db_manager, "pool", pool)
-    invalidate_all_caches()
-    try:
-        yield
-    finally:
-        invalidate_all_caches()
-        pool.closeall()
+pytestmark = pytest.mark.usefixtures("separate_accounts")
 
 
 def snapshot(uid):
