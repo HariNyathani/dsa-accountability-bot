@@ -1,0 +1,68 @@
+// Run against an isolated Vite build. Requests never leave the browser.
+// Supply playwright-core via NODE_PATH and pass the build directory as argv[2].
+const { chromium } = require("playwright-core");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const root = path.resolve(process.argv[2] || "dist");
+const origin = "http://127.0.0.1:47982";
+const user = { id: "123456789012345678", username: "Fixture" };
+const cookie = { url: origin, name: "dsa_session", value: "synthetic", httpOnly: true };
+
+(async () => {
+  const browser = await chromium.launch({ channel: "chrome" });
+  try {
+    for (const isMobile of [false, true]) {
+      const context = await browser.newContext({ isMobile,
+        viewport: isMobile ? {width: 390, height: 844} : {width: 1366, height: 830} });
+      const page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      let status = 200, calls = 0, target = "/auth/me";
+      await context.addCookies([cookie]);
+      await page.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        const p = url.pathname;
+        if (url.origin !== origin) return route.abort();
+        if (p === "/me") return route.fulfill({path: path.join(root, "index.html")});
+        if (p.startsWith("/assets/")) return route.fulfill({path: path.join(root, p)});
+        if (p.endsWith(target)) {
+          calls++;
+          if (status === 0) return route.abort("connectionreset");
+          if (status !== 200) return route.fulfill({status, json: {error: "test failure"}});
+        }
+        if (p === "/auth/me") return route.fulfill({json: {authenticated: true, user}});
+        if (p.startsWith("/api/")) return route.fulfill({json: {data: {
+          user_id: user.id, dates: {}, rest_dates: [], active_days: 0, recent_logs: [],
+          summaries: [], discord_username: user.username
+        }}});
+        return route.abort();
+      });
+      const grid = page.getByRole("grid");
+      await page.goto(origin + "/me");
+      await grid.waitFor();
+      const sameCookie = async () => assert.equal(
+        (await context.cookies()).find(c => c.name === cookie.name)?.value, cookie.value);
+      for (target of ["/auth/me", "/heatmap"]) {
+        for (const error of [500, 502, 503, 504, 0, 403, 401]) {
+          status = error;
+          calls = 0;
+          await page.reload();
+          const guest = target === "/auth/me" && error === 401;
+          if (guest) await page.getByText("Authentication Required").waitFor();
+          else if (target === "/auth/me") await page.getByText("Retry session check").waitFor();
+          else await page.getByText("Activity could not be loaded.").waitFor();
+          assert.equal(calls, [401, 403].includes(error) ? 1 : 2);
+          if (!guest) assert.equal(await page.getByText("Authentication Required").count(), 0);
+          await sameCookie();
+          status = 200;
+          if (guest) await page.reload();
+          else if (target === "/auth/me") await page.getByText("Retry session check").click();
+          else await page.getByRole("button", {name:"Retry",exact:true}).click();
+          await grid.waitFor();
+          await sameCookie();
+          console.log("PASS", isMobile ? "mobile" : "desktop", target, error || "connectionreset");
+        }
+      }
+      await context.close();
+    }
+  } finally { await browser.close(); }
+})().catch(err => { console.error(err); process.exitCode = 1; });
