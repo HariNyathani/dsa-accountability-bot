@@ -2,6 +2,7 @@
 
 import os
 import re
+from pathlib import Path
 
 import psycopg2
 import pytest
@@ -72,6 +73,14 @@ async def app(isolated_test_database_url):
     from db import database
     database.db_manager.dsn = test_db
     await database.init_db()
+    # Existing 004 is not part of init_postgres.sql. Only provision the
+    # identity-checked disposable database, including per-test schemas.
+    with database.db_manager.get_connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT current_database(), current_schema()")
+        name, schema = cur.fetchone()
+        assert name == os.environ["TEST_DATABASE_NAME"]
+        assert schema == "public" or re.fullmatch(r"account_[0-9a-f]{32}", schema)
+        cur.execute((Path(__file__).parents[1] / "db/migrations/004_token_revocation.sql").read_text())
 
     from api.app import create_app
     application = create_app()

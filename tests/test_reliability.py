@@ -9,7 +9,7 @@ OWNER = "123456789012345678"
 
 
 @pytest.mark.parametrize("mobile", [False, True])
-async def test_session_without_db(client, monkeypatch, mobile):
+async def test_session_without_profile_lookup(client, monkeypatch, mobile):
     lookup = AsyncMock(side_effect=database.DatabaseUnavailable)
     monkeypatch.setattr(database, "get_user", lookup)
     token = create_session_token({"id": OWNER, "username": "TestUser"})

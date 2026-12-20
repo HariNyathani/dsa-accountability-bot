@@ -17,7 +17,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 import config
-from api.middleware.auth import create_session_token, get_current_user
+from api.middleware.auth import create_session_token, get_current_user, revoke_current_session
 
 logger = logging.getLogger("dsa_bot.api.auth")
 
@@ -407,7 +407,7 @@ async def mobile_callback(code: str, request: Request, state: str | None = None)
 @router.get("/me", summary="Get current authenticated user")
 async def get_me(request: Request):
     """Return the current user's profile from the session cookie, or 401."""
-    user = get_current_user(request)
+    user = await get_current_user(request)
     if not user:
         return JSONResponse(
             status_code=401,
@@ -419,8 +419,7 @@ async def get_me(request: Request):
     if user.avatar:
         avatar_url = f"https://cdn.discordapp.com/avatars/{user.id}/{user.avatar}.png?size=128"
 
-    # Profile links already support numeric IDs. Session restoration must
-    # not touch PostgreSQL (get_user can even provision missing rows).
+    # No profile lookup or provisioning during restoration.
     return {
         "authenticated": True,
         "user": {
@@ -438,8 +437,9 @@ async def get_me(request: Request):
 # ── Logout ───────────────────────────────────────────────────────────────────
 
 @router.post("/logout", summary="Clear session and log out")
-async def logout():
-    """Clear the session cookie."""
+async def logout(request: Request):
+    """Only clear cookies after durable revocation or an already invalid session."""
+    await revoke_current_session(request)
     response = JSONResponse(content={"success": True, "message": "Logged out"})
     response.delete_cookie(
         key="dsa_session",

@@ -24,8 +24,8 @@ logger = logging.getLogger("dsa_bot.api.progress")
 
 router = APIRouter(prefix="/progress", tags=["Progress Logging"])
 
-def require_auth(request: Request) -> int:
-    user = get_current_user(request)
+async def require_auth(request: Request) -> int:
+    user = await get_current_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Not authenticated")
     return int(user.id)

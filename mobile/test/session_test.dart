@@ -23,6 +23,89 @@ class Vault extends SecureStorage {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('late logout cannot clear a replacement token', () async {
+    final vault = Vault();
+    final client = Dio();
+    client.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (o, h) {
+          expect(o.headers['Authorization'], 'Bearer synthetic');
+          vault.token = 'replacement';
+          vault.uid = '2';
+          h.resolve(
+            Response(
+              requestOptions: o,
+              statusCode: 200,
+              data: {'success': true},
+            ),
+          );
+        },
+      ),
+    );
+    final auth = AuthProvider(storage: vault, verifier: client);
+    addTearDown(auth.dispose);
+    expect(await auth.logout(), isFalse);
+    expect(vault.token, 'replacement');
+    expect(vault.uid, '2');
+  });
+  for (final failure in ['offline', '503', 'invalid']) {
+    test(
+      'logout retains credentials on $failure then revokes on retry',
+      () async {
+        final vault = Vault();
+        final client = Dio();
+        var attempts = 0;
+        client.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (o, h) {
+              expect(o.headers['Authorization'], 'Bearer synthetic');
+              if (o.path == '/auth/me') {
+                h.resolve(
+                  Response(
+                    requestOptions: o,
+                    statusCode: 200,
+                    data: {
+                      'authenticated': true,
+                      'user': {'id': '1'},
+                    },
+                  ),
+                );
+                return;
+              }
+              expect(o.path, '/auth/logout');
+              expect(o.method, 'POST');
+              expect(o.followRedirects, isFalse);
+              attempts++;
+              if (attempts == 1 && failure == 'offline') {
+                h.reject(DioException(requestOptions: o));
+                return;
+              }
+              h.resolve(
+                Response(
+                  requestOptions: o,
+                  statusCode: attempts == 1 && failure == '503' ? 503 : 200,
+                  data: {'success': attempts > 1},
+                ),
+              );
+            },
+          ),
+        );
+        final auth = AuthProvider(storage: vault, verifier: client);
+        addTearDown(auth.dispose);
+        await auth.init();
+        expect(await auth.logout(), isFalse);
+        expect(vault.token, 'synthetic');
+        expect(vault.uid, '1');
+        expect(auth.status, AuthStatus.authenticated);
+        expect(await auth.logout(), isTrue);
+        expect(vault.token, isNull);
+        expect(vault.uid, isNull);
+        expect(auth.status, AuthStatus.unauthenticated);
+        expect(await auth.logout(), isTrue);
+        expect(attempts, 2);
+      },
+    );
+  }
   for (final code in [200, 401, 403, 500, 502, 503, 504, 0, -1]) {
     test('restore on status $code (0 offline, -1 receive timeout)', () async {
       final vault = Vault();

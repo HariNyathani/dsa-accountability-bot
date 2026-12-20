@@ -23,7 +23,7 @@ Baseline from the verified 67b20e4 web build, one synthetic signed-in Chrome nav
 | B6 | H4 Seven public routes register before cache wrapping | confirmed bug | M | H | M | **Implemented locally** on codex/public-route-cache. See B6 verification below. |
 | B7 | D2 Weekly report GET persists streak recalculation | confirmed bug | M | H | M | **Implemented locally** on codex/read-only-weekly-report. See B7 verification below. |
 | B8 | D1 Effective query and lock deadlines unknown | needs verification | H | M | M | **Implemented locally** on codex/interactive-db-deadlines. Provider verification remains open. See B8 below. |
-| B9 | A1 Logout clears credentials but issued JWTs remain valid | optional improvement | H | H | H | Agree on revocation semantics and outage behaviour before changing session validation. |
+| B9 | A1 Logout clears credentials but issued JWTs remain valid | optional improvement | H | H | H | **Implemented locally** on codex/session-revocation. Review the restoration availability tradeoff and rollout checks below. |
 | B10 | B2 Exact-minute reminders can be missed | needs verification | M | M | M | Simulate a delayed tick and recovery without duplicate delivery. |
 | B11 | B3 Opt-out while a digest is queued | needs verification | M | M | L | Covered by B4 for opt-out before dispatch. An in-flight Discord send cannot be recalled. |
 | B12 | D4 Heatmap SQL includes an extra day and uses a different clock | confirmed bug | M | H | M | Verify exactly 365 local dates and matching visible totals across midnight. |
@@ -117,3 +117,23 @@ The pre-change application pool on disposable PostgreSQL reported statement_time
 On local fixtures, a 180 ms test limit canceled a three-second sleep in 181 ms (57014). A contended API submission with a 65 ms lock limit returned 503 in 96–121 ms across two runs. A separate row-lock test verified 55P03. Tests covered rollback after progress and review inserts, unchanged receipts, same-key recovery, preserved login, same backend PID reuse, stricter inherited session settings, and concurrent long-job isolation. The affected backend suite passed 70/70. The full backend suite passed 185/185 in 25.25 seconds with four deprecation warnings. Browser session tests passed 36/36, web retry checks passed, and Flutter passed 13/13 using fixtures.
 
 Before rollout, with separate authorization, inspect effective statement_timeout, lock_timeout, idle_in_transaction_session_timeout and any supported transaction_timeout through the actual application role and Supabase transaction pooler. Verify transaction-local settings are permitted, effective and cleared across leases, including after cancellation. Check pooler queue, gateway and proxy deadlines, then compare ordinary slow endpoints and write lock waits against the proposed limits. Tune against representative tail latencies and monitor cancellations, 503 rates and pool pressure. No live provider settings were checked.
+
+## B9 · Explicit logout and per-session invalidation, local only
+
+### Scope
+
+Existing migration 004 supplies revoked_tokens with a text primary key and revocation timestamp. No new migration. The disposable test fixture provisions 004 only after checking the database and schema. Startup requires the relation and does not provision it. The existing JWT library still verifies the configured signature algorithm and expiration. Newly issued sessions include an independent UUID. For older signed sessions without a jti, the revocation key is a namespaced SHA-256 fingerprint of the verified signed header and payload. No raw credential is stored. Identical legacy credentials represent one indistinguishable session.
+
+Cookie-first selection remains unchanged. Logout inserts a single key idempotently before expiring browser cookies. Both web and Flutter wait for a confirmed response. Failed or ambiguous logout prompts retry. Until confirmation the device must be treated as signed in. An already committed revocation survives a lost response. Invalid or expired credentials require no database write. Flutter clears a definitive 401 locally without recursively attempting logout.
+
+### Availability and release checks
+
+Protected reads and writes and /auth/me consult the same indexed revocation store without a positive session cache. This adds one database lookup per verified request. Restoration no longer works independently of PostgreSQL. An unavailable revocation check returns 503 and leaves credentials intact for retry. It must neither accept a possibly revoked session nor turn a temporary outage into 401. This supersedes the earlier database-independent restoration description. No profile query or account repair is needed for /auth/me.
+
+Before rollout verify the existing table, primary key and backend SELECT and INSERT permissions, visibility of all revocations under RLS, and exclusion of direct client access or deletion. Recheck session latency and pool pressure. Upgrade all serving API instances before relying on logout or shipping clients. Older binaries and a rollback to them ignore revocations. Older mobile builds only discard credentials locally. Requests already authorized may finish. No cleanup job was added. Retain keys at least through the maximum accepted token lifetime plus clock margin, and monitor table size.
+
+### Local evidence
+
+Synthetic cookie and bearer sessions covered same-account independent issuance, legacy credentials, expired and invalid tokens, repeated logout, both credentials present, protected progress and admin denial, lookup and write outages, and a lost acknowledgment after commit. The existing receipt failure injection now waits for the receipt insert so the preceding revocation lookup cannot trigger it. Focused backend tests passed 45/45. Full backend tests passed 192/192 in 22.81 seconds with four deprecation warnings. Flutter passed 17 tests, including replacement credentials and retry after failed logout. Targeted Flutter analysis reports two pre-existing context diagnostics in the profile SRS toggle at lines 418 and 427. No live OAuth, production, external Discord or physical-device validation.
+
+Web build passed. Browser fixtures passed 39 session, dashboard and explicit logout checks, both profile checks and the submission retry script.

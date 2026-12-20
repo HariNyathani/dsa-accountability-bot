@@ -178,10 +178,10 @@ async def verify_existing_schema():
         with db_manager.get_connection() as conn, conn.cursor() as cur:
             cur.execute("SET TRANSACTION READ ONLY")
             cur.execute("""
-                SELECT u.username, s.srs_enrolled, p.platform, p.is_review,
+                SELECT rt.jti, u.username, s.srs_enrolled, p.platform, p.is_review,
                        d.posted_flag, t.current_streak, w.week_start,
                        l.question_id, c.contest_id, r.next_review_at
-                  FROM users u, user_settings s, progress_logs p, daily_status d,
+                  FROM revoked_tokens rt, users u, user_settings s, progress_logs p, daily_status d,
                        streaks t, weekly_summaries w, leetcode_problems l,
                        codeforces_problems c, revision_bank r
                  WHERE FALSE
@@ -203,6 +203,22 @@ async def init_db():
                     # Any data repair must use an explicit, reviewed migration.
                 conn.commit()
     return await _run_sync(_sync)
+
+async def is_session_revoked(key: str) -> bool:
+    def check():
+        with db_manager.get_connection() as conn, conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM revoked_tokens WHERE jti = %s", (key,))
+            return cur.fetchone() is not None
+    return await _run_sync(check)
+
+
+async def revoke_session(key: str) -> None:
+    def save():
+        with db_manager.get_connection() as conn, conn.cursor() as cur:
+            cur.execute("INSERT INTO revoked_tokens (jti) VALUES (%s) ON CONFLICT (jti) DO NOTHING",
+                        (key,))
+    await _run_sync(save)
+
 
 # ── User helpers ─────────────────────────────────────────────────────────────
 

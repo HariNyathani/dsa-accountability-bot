@@ -113,7 +113,14 @@ class _AuthGate extends StatelessWidget {
             const Text('Could not verify your session.'),
             TextButton(onPressed: context.read<AuthProvider>().init,
                 child: const Text('Retry')),
-            TextButton(onPressed: context.read<AuthProvider>().logout,
+            TextButton(onPressed: () async {
+              final ok = await context.read<AuthProvider>().logout();
+              if (!ok && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Sign out could not be confirmed. Please retry.')),
+                );
+              }
+            },
                 child: const Text('Sign out')),
           ])),
         ),

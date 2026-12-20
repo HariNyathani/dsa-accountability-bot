@@ -660,7 +660,14 @@ class _ProfileTabState extends State<ProfileTab> {
 
           // Sign Out.
           InkWell(
-            onTap: () => context.read<AuthProvider>().logout(),
+            onTap: () async {
+              final ok = await context.read<AuthProvider>().logout();
+              if (!ok && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Sign out could not be confirmed. Please retry.')),
+                );
+              }
+            },
             borderRadius:
                 const BorderRadius.vertical(bottom: Radius.circular(24)),
             child: _accountRow(

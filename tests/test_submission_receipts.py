@@ -65,8 +65,10 @@ async def test_lost_response_and_distinct_action(keyed, monkeypatch, path, body)
             if outer:
                 with conn.cursor() as cur:
                     cur.execute("SELECT result FROM submission_receipts")
-                    committed.append(cur.fetchone()[0])
-        if outer:
+                    receipt = cur.fetchone()
+                    if receipt:
+                        committed.append(receipt[0])
+        if outer and committed:
             raise db.DatabaseUnavailable("lost response after commit")
 
     url = "/progress" + path

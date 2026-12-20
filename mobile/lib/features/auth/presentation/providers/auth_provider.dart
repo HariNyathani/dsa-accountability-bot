@@ -63,7 +63,7 @@ class AuthProvider extends ChangeNotifier {
           ));
       if (_disposed || generation != _generation) return;
       if (result.statusCode == 401) {
-        await logout();
+        await _clearLocalSession();
         return;
       }
       final data = result.data;
@@ -261,11 +261,41 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  /// Clear all cached credentials and return to the unauthenticated gate.
-  Future<void> logout() async {
+  /// Retain credentials for retry until the server confirms revocation.
+  Future<bool> logout() async {
+    final generation = ++_generation;
+    try {
+      final token = await _storage.readToken();
+      if (_disposed || generation != _generation) return false;
+      if (token != null && token.isNotEmpty) {
+        final result = await _verifier.post(
+          '/auth/logout',
+          options: Options(
+            followRedirects: false,
+            headers: {'Authorization': 'Bearer $token'},
+          ),
+        );
+        if (result.statusCode != 200 || result.data is! Map ||
+            result.data['success'] != true) {
+          return false;
+        }
+      }
+      final currentToken = await _storage.readToken();
+      if (_disposed || generation != _generation || currentToken != token) {
+        return false;
+      }
+      await _clearLocalSession();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _clearLocalSession() async {
     ++_generation;
     await _storage.clearToken();
     await _storage.clearUserId();
+    if (_disposed) return;
     _userId = null;
     _status = AuthStatus.unauthenticated;
     notifyListeners();

@@ -29,6 +29,10 @@ const cookie = { url: origin, name: "dsa_session", value: "synthetic", httpOnly:
           if (status === 0) return route.abort("connectionreset");
           if (status !== 200) return route.fulfill({status, json: {error: "test failure"}});
         }
+        if (p === "/auth/logout") {
+          assert.equal(route.request().method(), "POST");
+          return route.fulfill({json: {success: true}});
+        }
         if (p === "/auth/me") return route.fulfill({json: {authenticated: true, user}});
         if (p.startsWith("/api/")) return route.fulfill({json: {data: {
           user_id: user.id, dates: {}, rest_dates: [], active_days: 0, recent_logs: [],
@@ -87,6 +91,25 @@ const cookie = { url: origin, name: "dsa_session", value: "synthetic", httpOnly:
         assert.equal(calls, 3);
         await sameCookie();
         console.log("PASS", isMobile ? "mobile" : "desktop", label, "503 recovery");
+      }
+      if (!isMobile) {
+        target = "/auth/logout";
+        for (status of [503, 0, 200]) {
+          const dialog = status === 200 ? null : page.waitForEvent("dialog").then(async d => {
+            assert.match(d.message(), /Sign out failed/);
+            await d.accept();
+          });
+          await page.locator("#user-menu-btn:visible").first().click();
+          await page.getByRole("option", {name: /Log Out/}).click();
+          if (dialog) {
+            await dialog;
+            await sameCookie();
+            await grid.waitFor();
+          } else {
+            await page.getByText("Authentication Required").waitFor();
+          }
+          console.log("PASS desktop explicit logout", status || "connectionreset");
+        }
       }
       await context.close();
     }

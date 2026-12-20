@@ -77,8 +77,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const response = await fetch("/auth/logout", {
         method: "POST",
         credentials: "include",
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
       });
-      if (!response.ok) throw new Error();
+      if (!response.ok || (await response.json())?.success !== true) throw new Error();
       setUser(null);
     } catch {
       window.alert("Sign out failed. Please retry before leaving this device.");
