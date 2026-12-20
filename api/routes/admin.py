@@ -35,7 +35,7 @@ class AdminUserRow(BaseModel):
     user_id: str
     discord_username: Optional[str] = None
     is_active: bool = True
-    srs_enrolled: bool = True
+    srs_enrolled: bool = False
     current_streak: int = 0
     longest_streak: int = 0
     total_questions: int = 0
@@ -120,7 +120,7 @@ async def admin_list_users(admin: SessionUser = Depends(require_admin)):
             user_id=str(m["user_id"]),
             discord_username=m.get("discord_username"),
             is_active=bool(m.get("is_active", 1)),
-            srs_enrolled=bool(m.get("srs_enrolled", True)),
+            srs_enrolled=m.get("srs_enrolled") is True,
             current_streak=m.get("current_streak", 0),
             longest_streak=m.get("longest_streak", 0),
             total_questions=m.get("total_questions", 0),

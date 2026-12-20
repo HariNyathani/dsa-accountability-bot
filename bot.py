@@ -265,8 +265,7 @@ async def _run_srs_digest(bot: commands.Bot) -> None:
 
     Behaviour
     ---------
-    - Uses itertools.groupby on the sorted result so we make one DB call
-      total, not one call per user.
+    - Groups due items in bulk, then rechecks consent after Discord lookup.
     - Gracefully skips users whose DM channel cannot be created (DMs
       disabled, bot blocked, etc.).
     - Non-fatal: a failure for one user does not abort the loop for others.
@@ -337,6 +336,8 @@ async def _run_srs_digest(bot: commands.Bot) -> None:
         # ── Send DM ─────────────────────────────────────────────────────
         try:
             discord_user = await bot.fetch_user(user_id)
+            if not await database.is_srs_enrolled(user_id, require_active=True):
+                continue
             await discord_user.send(embed=embed)
             logger.info(f"[SRS:DIGEST] Sent digest to user_id={user_id} ({count} items)")
         except discord.Forbidden:

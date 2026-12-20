@@ -200,7 +200,7 @@ async def register_user(user_id: int, discord_username: str = "", email: str = "
                 if existing:
                     cur.execute("UPDATE users SET is_active = 1, discord_username = %s WHERE user_id = %s",
                                 (discord_username, user_id))
-                    cur.execute("INSERT INTO user_settings (user_id) VALUES (%s) ON CONFLICT DO NOTHING", (user_id,))
+                    cur.execute("INSERT INTO user_settings (user_id, srs_enrolled) VALUES (%s, FALSE) ON CONFLICT DO NOTHING", (user_id,))
                     return False
 
                 cur.execute("""
@@ -249,7 +249,7 @@ async def ensure_user(user_id: int, discord_username: str = "", email: str = "")
                         UPDATE users SET discord_username = %s
                         WHERE user_id = %s AND (discord_username IS NULL OR discord_username = '')
                     """, (discord_username, user_id))
-                cur.execute("INSERT INTO user_settings (user_id) VALUES (%s) ON CONFLICT DO NOTHING", (user_id,))
+                cur.execute("INSERT INTO user_settings (user_id, srs_enrolled) VALUES (%s, FALSE) ON CONFLICT DO NOTHING", (user_id,))
     return await _run_sync(_sync)
 
 
@@ -286,7 +286,7 @@ async def get_user(user_id: int) -> Optional[dict]:
                         INSERT INTO users (user_id, discord_username, timezone, is_active)
                         VALUES (%s, '', 'Asia/Kolkata', 1) ON CONFLICT DO NOTHING
                     """, (user_id,))
-                    cur.execute("INSERT INTO user_settings (user_id) VALUES (%s) ON CONFLICT DO NOTHING", (user_id,))
+                    cur.execute("INSERT INTO user_settings (user_id, srs_enrolled) VALUES (%s, FALSE) ON CONFLICT DO NOTHING", (user_id,))
                     cur.execute("SELECT * FROM users WHERE user_id = %s", (user_id,))
                     row = cur.fetchone()
                     if row:
@@ -369,47 +369,38 @@ async def get_user_settings(user_id: int) -> Optional[dict]:
             with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
                 cur.execute("SELECT * FROM user_settings WHERE user_id = %s", (user_id,))
                 row = cur.fetchone()
-                return dict(row) if row else None
+                if not row:
+                    return None
+                return {**dict(row), "srs_enrolled": row["srs_enrolled"] is True}
     return await _run_sync(_sync)
 
 
-async def is_srs_enrolled(user_id: int) -> bool:
-    """Return True if the user is enrolled in the SRS Revision Bank.
-
-    COALESCE to TRUE so a missing settings row (should never happen after
-    auto-heal) behaves as enrolled (fail-open, matches column default).
-    """
+async def is_srs_enrolled(user_id: int, *, require_active: bool = False) -> bool:
+    """Only an affirmative setting grants access. Delivery also requires an active account."""
     def _sync():
-        with db_manager.get_connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT COALESCE(srs_enrolled, TRUE) "
-                    "FROM user_settings WHERE user_id = %s",
-                    (user_id,),
+        with db_manager.get_connection() as conn, conn.cursor() as cur:
+            cur.execute("""
+                SELECT EXISTS (
+                    SELECT 1 FROM user_settings s JOIN users u USING (user_id)
+                    WHERE s.user_id = %s AND s.srs_enrolled IS TRUE
+                      AND (NOT %s OR u.is_active = 1)
                 )
-                row = cur.fetchone()
-                return bool(row[0]) if row else True
+            """, (user_id, require_active))
+            return cur.fetchone()[0]
     return await _run_sync(_sync)
 
 
 async def set_srs_enrolled(user_id: int, enrolled: bool) -> None:
     """Enroll or unenroll a user from the SRS Revision Bank.
 
-    Upserts the user_settings row first (mirrors ensure_user pattern) so
-    it is safe even if the settings row doesn't exist yet.
-    Never touches revision_bank rows — data is always preserved.
+    Preserve the reminder schedule and revision history.
     """
     def _sync():
-        with db_manager.get_connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO user_settings (user_id) VALUES (%s) ON CONFLICT DO NOTHING",
-                    (user_id,),
-                )
-                cur.execute(
-                    "UPDATE user_settings SET srs_enrolled = %s WHERE user_id = %s",
-                    (enrolled, user_id),
-                )
+        with db_manager.get_connection() as conn, conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO user_settings (user_id, srs_enrolled) VALUES (%s, %s)
+                ON CONFLICT (user_id) DO UPDATE SET srs_enrolled = EXCLUDED.srs_enrolled
+            """, (user_id, enrolled))
     return await _run_sync(_sync)
 
 
@@ -429,20 +420,16 @@ async def reset_user_settings(user_id: int):
     def _sync():
         with db_manager.get_connection() as conn:
             with conn.cursor() as cur:
-                # Preserve srs_enrolled across the reset — it's a user preference,
-                # not a reminder-schedule setting, and unenrolling must never be
-                # silently undone by a settings reset (column default is TRUE).
-                cur.execute(
-                    "SELECT COALESCE(srs_enrolled, TRUE) FROM user_settings WHERE user_id = %s",
-                    (user_id,),
-                )
-                row = cur.fetchone()
-                srs_enrolled = bool(row[0]) if row else True
-                cur.execute("DELETE FROM user_settings WHERE user_id = %s", (user_id,))
-                cur.execute(
-                    "INSERT INTO user_settings (user_id, srs_enrolled) VALUES (%s, %s)",
-                    (user_id, srs_enrolled),
-                )
+                # Do not overwrite a concurrent enrollment change with a stale read.
+                cur.execute("""
+                    INSERT INTO user_settings (user_id, srs_enrolled) VALUES (%s, FALSE)
+                    ON CONFLICT (user_id) DO UPDATE SET
+                        tracked_channel_id = DEFAULT,
+                        deadline_hour = DEFAULT, deadline_minute = DEFAULT,
+                        warn_hour = DEFAULT, warn_minute = DEFAULT,
+                        final_hour = DEFAULT, final_minute = DEFAULT,
+                        email_hour = DEFAULT, email_minute = DEFAULT
+                """, (user_id,))
     return await _run_sync(_sync)
 
 
@@ -1049,7 +1036,7 @@ async def get_admin_user_metrics(today: str) -> List[dict]:
                         u.user_id,
                         u.discord_username,
                         u.is_active,
-                        COALESCE(us.srs_enrolled, TRUE) AS srs_enrolled,
+                        COALESCE(us.srs_enrolled, FALSE) AS srs_enrolled,
                         COALESCE(s.current_streak, 0)  AS current_streak,
                         COALESCE(s.longest_streak, 0)  AS longest_streak,
 
@@ -1270,7 +1257,7 @@ async def get_due_revision_items(
 async def get_all_due_revision_items() -> List[dict]:
     """
     Bulk-fetch ALL revision-bank items that are due TODAY OR OVERDUE,
-    across every active user — for use by the daily SRS digest cron job.
+    across active, explicitly enrolled users — for use by the daily SRS digest cron job.
 
     Returns a flat list of dicts.  Each dict includes:
       - user_id, problem_id, confidence_last, next_review_at,
@@ -1296,7 +1283,7 @@ async def get_all_due_revision_items() -> List[dict]:
                     JOIN users u ON u.user_id = rb.user_id
                     LEFT JOIN user_settings us ON us.user_id = rb.user_id
                     WHERE u.is_active = 1
-                      AND COALESCE(us.srs_enrolled, TRUE) = TRUE
+                      AND us.srs_enrolled IS TRUE
                       AND rb.next_review_at::date <= CURRENT_DATE
                     ORDER BY rb.user_id ASC, rb.next_review_at ASC
                 """)

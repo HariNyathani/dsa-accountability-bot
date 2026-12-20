@@ -18,14 +18,14 @@ Baseline from the verified 67b20e4 web build, one synthetic signed-in Chrome nav
 | B1 | H1 Progress saves commit in pieces and race daily limits | confirmed bug | H | H | H | Atomically save log, daily status and streak. Test interruption after insert, duplicate submission and concurrent limits. |
 | B2 | H3 Review rescheduling and history commit independently | confirmed bug | H | H | H | Fail the history insert and verify the schedule and count roll back. A repeated submission must count once. |
 | B3 | H2 API daemon thread can exit unnoticed by launcher | confirmed bug | H | H | M | **Implemented locally** on codex/api-supervision. See B3 verification below. |
-| B4 | H5 Missing settings and fresh schema default to enrolled | confirmed bug | H | H | M | Require explicit consent for delivery, missing rows and fresh installs. Preserve deliberate opt-ins. Never repeat the bulk reset. |
+| B4 | H5 Missing settings and fresh schema default to enrolled | confirmed bug | H | H | M | **Implemented locally** on codex/revision-opt-in. See B4 verification below. |
 | B5 | D3 Undo can count a review as a solve | confirmed bug | M | H | M | Undo the only original solve on a review day. Verify the posting flag and streak. |
 | B6 | H4 Seven public routes register before cache wrapping | confirmed bug | M | H | M | Count DB calls through routed requests, test separation by query and expiration. Keep private data uncached. |
 | B7 | D2 Weekly report GET persists streak recalculation | confirmed bug | M | H | M | Run reports with a read-only connection and compare results. |
 | B8 | D1 Effective query and lock deadlines unknown | needs verification | H | M | M | Inspect provider limits with approval. Rehearse slow queries and locks in isolation. |
 | B9 | A1 Logout clears credentials but issued JWTs remain valid | optional improvement | H | H | H | Agree on revocation semantics and outage behaviour before changing session validation. |
 | B10 | B2 Exact-minute reminders can be missed | needs verification | M | M | M | Simulate a delayed tick and recovery without duplicate delivery. |
-| B11 | B3 Opt-out while a digest is queued | needs verification | M | M | L | Simulate consent withdrawal between selection and delivery. |
+| B11 | B3 Opt-out while a digest is queued | needs verification | M | M | L | Covered by B4 for opt-out before dispatch. An in-flight Discord send cannot be recalled. |
 | B12 | D4 Heatmap SQL includes an extra day and uses a different clock | confirmed bug | M | H | M | Verify exactly 365 local dates and matching visible totals across midnight. |
 | B13 | F2 Aggregate loads and decodes all progress history | optional improvement | M | H | M | Benchmark long histories and compare totals before narrowing queries. |
 | B14 | B1 Sequential reminder loop does DB work before time checks | optional improvement | M | H | M | Measure tick duration and batch eligible users while preserving delivery flags. |
@@ -61,4 +61,14 @@ The authenticated user and Idempotency-Key UUID identify a save. A per-user tran
 
 Web and Flutter retain one unresolved action per endpoint in the mounted form or user provider. Retry unchanged input there after an ambiguous failure. An acknowledged repeat or changed submission gets a fresh UUID. Replacing the pending action, remounting, reloading or restarting can lose the key. Check saved history before resubmitting then. Legacy clients and Discord without stable IDs retain previous behavior and can duplicate a committed save on retry.
 
-Local evidence: 143 backend tests passed with three deprecation warnings. Twelve receipt tests cover migration replay, rollback, post-commit response loss, concurrent replay, conflicts, intentional repeats, account isolation, malformed IDs and private note exclusion. Web build, submission-validation.cjs, 36 session/dashboard checks and two profile checks passed. Flutter passed 13 tests and targeted analysis. Client checks use fixtures. Production roles, live devices and live services remain unverified. B4 remains pending.
+Local evidence: 143 backend tests passed with three deprecation warnings. Twelve receipt tests cover migration replay, rollback, post-commit response loss, concurrent replay, conflicts, intentional repeats, account isolation, malformed IDs and private note exclusion. Web build, submission-validation.cjs, 36 session/dashboard checks and two profile checks passed. Flutter passed 13 tests and targeted analysis. Client checks use fixtures. Production roles, live devices and live services remain unverified.
+
+## B4 · Revision Bank opt-in, local only
+
+Fresh installations and application-created settings default to off. Account repair uses an explicit false even with a legacy true database default. Schedule resets leave existing enrollment untouched. Owner and admin controls still permit explicit changes without deleting history. Missing or null flags deny access and delivery. Existing true flags are honored because the stored boolean cannot distinguish who set it.
+
+The daily job selects only active, enrolled users with due items. It checks again after Discord user lookup and before sending. Failed rechecks skip that recipient. Each confidence prompt also checks eligibility. An opt-out after the final check cannot recall an in-flight Discord send. Ordinary accountability reminders retain their independent schedule.
+
+**Schema decision.** No new migration is required for these application paths. Fresh installation SQL cannot change an existing column default. Historical migration 006 used a true default. If an installation still has that default, an external writer omitting the column can still enroll users. For such installations only, separately approve a forward change setting the column default to false, with no row updates. The earlier production default change is recorded above and was not reverified. Do not rerun 006 or reset existing choices.
+
+Local evidence from tests/test_srs_opt_in.py and the full backend run on disposable PostgreSQL with fake Discord delivery. All 151 tests passed in 20.17 seconds, including eight B4 cases, with three deprecation warnings. Coverage includes fresh and legacy defaults, missing and null settings, enrollment changes, preserved history, queued withdrawal, account deactivation, failed consent reads, prompt timeout and independent reminder delivery. No live Discord or production checks.

@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS user_settings (
     final_minute      INTEGER DEFAULT 30,
     email_hour        INTEGER DEFAULT 23,
     email_minute      INTEGER DEFAULT 0,
-    srs_enrolled      BOOLEAN NOT NULL DEFAULT TRUE
+    srs_enrolled      BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE TABLE IF NOT EXISTS progress_logs (

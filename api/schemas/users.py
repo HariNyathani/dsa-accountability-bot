@@ -41,7 +41,7 @@ class UserSettings(BaseModel):
     final_minute: int = 0
     email_hour: int = 23
     email_minute: int = 30
-    srs_enrolled: bool = True
+    srs_enrolled: bool = False
 
 
 class UserDetail(UserBase):
