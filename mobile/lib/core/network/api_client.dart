@@ -10,7 +10,7 @@ import 'cache_config.dart';
 /// Only public rankings may use the shared disk cache. Private requests
 /// must never fall back to a previous account's stored response.
 class ApiClient {
-  ApiClient({required this._storage, Dio? dio})
+  ApiClient({required this._storage, Dio? dio, Future<void> Function(String)? recheck})
       : dio = dio ??
             Dio(
               BaseOptions(
@@ -25,6 +25,7 @@ class ApiClient {
               ),
             ) {
     _installInterceptors();
+    if (recheck != null) this.dio.interceptors.add(SessionCheck(recheck));
   }
 
   static const String baseUrl = 'https://dsabot.in';
@@ -73,5 +74,25 @@ class ApiClient {
     options.extra.addAll(policy.toExtra());
 
     handler.next(options);
+  }
+}
+
+/// Only a confirmed /auth/me rejection may invalidate the current credential.
+class SessionCheck extends Interceptor {
+  SessionCheck(this.recheck);
+  final Future<void> Function(String) recheck;
+
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) async {
+    final header = err.requestOptions.headers['Authorization'];
+    try {
+      if (err.response?.statusCode == 401 &&
+          err.requestOptions.uri.origin == ApiClient.baseUrl &&
+          header is String && header.startsWith('Bearer ')) {
+        await recheck(header.substring(7));
+      }
+    } finally {
+      handler.next(err); // Never replay a request or suppress its error.
+    }
   }
 }

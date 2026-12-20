@@ -19,7 +19,8 @@ Future<void> main() async {
   await CacheConfig.init();
 
   final storage = SecureStorage();
-  final apiClient = ApiClient(storage: storage);
+  final auth = AuthProvider(storage: storage);
+  final apiClient = ApiClient(storage: storage, recheck: auth.recheckRejectedSession);
 
   runApp(
     MultiProvider(
@@ -28,7 +29,7 @@ Future<void> main() async {
         // (e.g. MainShell) without being a ChangeNotifier.
         Provider<ApiClient>.value(value: apiClient),
         ChangeNotifierProvider(
-          create: (_) => AuthProvider(storage: storage)..init(),
+          create: (_) => auth..init(),
         ),
         ChangeNotifierProvider(
           create: (_) => ThemeProvider()..init(),

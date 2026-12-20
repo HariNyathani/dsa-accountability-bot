@@ -52,6 +52,28 @@ class AuthProvider extends ChangeNotifier {
   int _generation = 0;
   bool _disposed = false;
 
+  int? _checkingGeneration;
+
+  Future<void> recheckRejectedSession(String token) async {
+    final id = _userId;
+    final generation = _generation;
+    if (id == null || _disposed || _checkingGeneration == generation ||
+        _status != AuthStatus.authenticated) return;
+    try {
+      if (await _storage.readToken() != token || _disposed ||
+          generation != _generation) return;
+      _checkingGeneration = generation + 1;
+      await _verify(token, id);
+    } catch (_) {
+      if (!_disposed && generation == _generation) {
+        _status = AuthStatus.verificationFailed;
+        notifyListeners();
+      }
+    } finally {
+      if (_checkingGeneration == generation + 1) _checkingGeneration = null;
+    }
+  }
+
   Future<void> _verify(String token, String expectedId) async {
     final generation = ++_generation;
     try {
@@ -63,6 +85,7 @@ class AuthProvider extends ChangeNotifier {
           ));
       if (_disposed || generation != _generation) return;
       if (result.statusCode == 401) {
+        if (await _storage.readToken() != token || _disposed || generation != _generation) return;
         await _clearLocalSession();
         return;
       }
