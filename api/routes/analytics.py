@@ -12,6 +12,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 
+from api.routes.leaderboard import public_rankings
 from api.middleware.cache import cached_route
 from api.middleware.cache_headers import PublicCache, public_cache
 from api.schemas.analytics import (
@@ -42,7 +43,7 @@ router = APIRouter(prefix="/analytics", tags=["Analytics"])
 )
 @cached_route()
 async def platform_overview(_cache: PublicCache | None = Depends(public_cache)):
-    leaderboard_result = await database.get_leaderboard_data()
+    leaderboard_result = await public_rankings(_cache)
     total_users = leaderboard_result["total_registered_users"]
     leaderboard = leaderboard_result["rankings"]
 

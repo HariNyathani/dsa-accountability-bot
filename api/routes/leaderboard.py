@@ -6,6 +6,7 @@ GET /leaderboard/streaks       — sorted by current streak
 GET /leaderboard/consistency   — sorted by consistency %
 """
 
+import asyncio
 import logging
 from typing import Optional
 
@@ -32,14 +33,34 @@ _SORT_KEY_MAP = {
 }
 
 
-async def _build_leaderboard(sort_by: str, limit: int = 25) -> LeaderboardResponse:
+async def public_rankings(context: PublicCache | None) -> dict:
+    """Share only overlapping anonymous reads. Route caches own freshness."""
+    if context is None:
+        return await database.get_leaderboard_data()
+    state = context.state
+    task = getattr(state, "pending_rankings", None)
+    if task is None or task.done():
+        task = asyncio.create_task(database.get_leaderboard_data())
+        state.pending_rankings = task
+
+        def release(done):
+            if state.pending_rankings is done:
+                state.pending_rankings = None
+            if not done.cancelled():
+                done.exception()  # The last waiter might have disconnected.
+
+        task.add_done_callback(release)
+    return await asyncio.shield(task)
+
+
+async def _build_leaderboard(sort_by: str, limit: int, context: PublicCache | None) -> LeaderboardResponse:
     """Shared leaderboard builder reusing database.get_leaderboard_data()."""
-    result = await database.get_leaderboard_data()
+    result = await public_rankings(context)
     total_registered = result["total_registered_users"]
     data = result["rankings"]
 
     sort_key = _SORT_KEY_MAP.get(sort_by, "current_streak")
-    data.sort(key=lambda x: x.get(sort_key, 0), reverse=True)
+    data = sorted(data, key=lambda x: x.get(sort_key, 0), reverse=True)
 
     active_streaks = len(data)  # every row already has streak >= 1
     entries = []
@@ -85,7 +106,7 @@ async def get_leaderboard(
 ):
     if sort_by not in _VALID_SORTS:
         sort_by = "streak"
-    result = await _build_leaderboard(sort_by, limit)
+    result = await _build_leaderboard(sort_by, limit, _cache)
     return APIResponse(data=result)
 
 
@@ -102,7 +123,7 @@ async def leaderboard_streaks(
     limit: int = Query(25, ge=1, le=100),
     _cache: PublicCache | None = Depends(public_cache),
 ):
-    return APIResponse(data=await _build_leaderboard("streak", limit))
+    return APIResponse(data=await _build_leaderboard("streak", limit, _cache))
 
 
 @router.get(
@@ -116,4 +137,4 @@ async def leaderboard_consistency(
     limit: int = Query(25, ge=1, le=100),
     _cache: PublicCache | None = Depends(public_cache),
 ):
-    return APIResponse(data=await _build_leaderboard("consistency", limit))
+    return APIResponse(data=await _build_leaderboard("consistency", limit, _cache))

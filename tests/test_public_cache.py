@@ -140,3 +140,29 @@ async def test_failed_read_is_not_cached_and_auth_cannot_prime_cache(client, mon
     for _ in range(2):
         assert (await client.get("/users")).status_code == 200
     assert calls == 3
+
+
+async def test_concurrent_public_landing_reads(client, monkeypatch):
+    import asyncio
+    a, _, _, _ = await seed(9)
+    await db.update_streak(a, 1, 2, None)
+    original = db.get_leaderboard_data
+
+    async def fetch():
+        await asyncio.sleep(0.02)
+        return await original()
+
+    calls = AsyncMock(side_effect=fetch)
+    monkeypatch.setattr(db, "get_leaderboard_data", calls)
+
+    async def landing():
+        overview, board = await asyncio.gather(client.get("/analytics/overview"),
+                                               client.get("/leaderboard?sort_by=streak&limit=5"))
+        assert overview.json()["data"]["active_users"] == 1
+        assert board.json()["data"]["entries"][0]["user_id"] == str(a)
+    await landing()
+    await landing()
+    assert calls.await_count == 1
+    sign_in(client, "bearer", a)
+    await landing()
+    assert calls.await_count == 3
