@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api } from "../services/api";
+import { createSubmissionClient } from "../services/api";
 import GlassCard from "./GlassCard";
 import LiquidCapsule from "./LiquidCapsule";
 import Button from "./Button";
@@ -37,6 +37,7 @@ const CONF_LABELS: Record<number, string> = {
 };
 
 export default function QuickLogCard({ onLogSuccess }: { onLogSuccess: () => void }) {
+  const [saves] = useState(createSubmissionClient);
   const [mode, setMode] = useState<LogMode>("manual");
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; emoji?: string; message: string } | null>(null);
@@ -67,7 +68,7 @@ export default function QuickLogCard({ onLogSuccess }: { onLogSuccess: () => voi
     setLoading(true);
     setFeedback(null);
     try {
-      const res = await api.logProgress({
+      const res = await saves.logProgress({
         intent_type: "done",
         topics: [{
           canonical_topic: topic.toLowerCase().trim(),
@@ -103,7 +104,7 @@ export default function QuickLogCard({ onLogSuccess }: { onLogSuccess: () => voi
     setLoading(true);
     setFeedback(null);
     try {
-      const res = await api.logRestDay();
+      const res = await saves.logRestDay();
       if ((res as any).error) {
         setFeedback({ type: "error", message: (res as any).error });
       } else {
@@ -128,7 +129,7 @@ export default function QuickLogCard({ onLogSuccess }: { onLogSuccess: () => voi
     setLoading(true);
     setFeedback(null);
     try {
-      const res = await api.logPlatformProblem({
+      const res = await saves.logPlatformProblem({
         platform,
         problem_identifier: problemId.trim(),
         confidence: platform.toLowerCase() === "leetcode" ? confidence : null,

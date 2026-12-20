@@ -15,6 +15,48 @@ class DetachedContext extends Fake implements BuildContext {
 }
 
 void main() {
+  test(
+    'lost review response reuses ID, acknowledged repeat gets a new ID',
+    () async {
+      final api = LocalApi();
+      final keys = <String>[];
+      api.dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (req, handler) {
+            keys.add(req.headers['Idempotency-Key'] as String);
+            if (keys.length == 1) {
+              handler.reject(DioException(requestOptions: req));
+              return;
+            }
+            handler.resolve(
+              Response(
+                requestOptions: req,
+                statusCode: 200,
+                data: {
+                  'success': true,
+                  'next_review_at': '2030-02-01T12:00:00+00:00',
+                  'interval_days': 7,
+                },
+              ),
+            );
+          },
+        ),
+      );
+      final provider = ProgressProvider(apiClient: api, userId: '1');
+      addTearDown(provider.dispose);
+      Future<bool> save() => provider.submitReview(
+        problemId: 42,
+        confidence: 4,
+        context: DetachedContext(),
+      );
+      expect(await save(), isFalse);
+      expect(await save(), isTrue);
+      expect(await save(), isTrue);
+      expect(keys[0], keys[1]);
+      expect(keys[2], isNot(keys[1]));
+    },
+  );
+
   for (final missing in [false, true]) {
     test('review schedule, missing response fields: $missing', () async {
       const next = '2030-02-01T12:00:00+00:00';

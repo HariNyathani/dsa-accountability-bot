@@ -135,7 +135,7 @@ class _LogProgressSheetState extends State<_LogProgressSheet>
 
     try {
       final provider = context.read<ProgressProvider>();
-      final res = await provider.apiClient.dio.post('/progress/rest');
+      final res = await provider.logRestDay();
 
       // ── Lifecycle guard ───────────────────────────────────────────────
       // Reset phase before the mounted check so an unmount during the

@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:uuid/uuid.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 
@@ -16,6 +19,40 @@ class ProgressProvider extends ChangeNotifier {
 
   final ApiClient apiClient;
   final String userId;
+
+  // Retain unresolved actions only within this user's provider.
+  final _pending = <String, ({String body, String id})>{};
+
+  Future<Response<dynamic>> logRestDay() => _save('/progress/rest');
+
+  Future<Response<dynamic>> _save(String path, {Object? data}) async {
+    final body = jsonEncode(data);
+    final previous = _pending[path];
+    final action = previous != null && previous.body == body
+        ? previous
+        : (body: body, id: const Uuid().v4());
+    _pending[path] = action;
+    void finish() {
+      if (_pending[path] == action) _pending.remove(path);
+    }
+
+    try {
+      final response = await apiClient.dio.post(
+        path,
+        data: data,
+        options: Options(headers: {'Idempotency-Key': action.id}),
+      );
+      finish();
+      return response;
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      if (status != null && status >= 400 && status < 500 &&
+          status != 408 && status != 429) {
+        finish();
+      }
+      rethrow;
+    }
+  }
 
   // ---------------------------------------------------------------------------
   // State
@@ -518,7 +555,7 @@ class ProgressProvider extends ChangeNotifier {
   /// On success, triggers a full data refresh so listening views update.
   Future<LogProgressResponse?> logProgress(LogProgressRequest request) async {
     try {
-      final res = await apiClient.dio.post(
+      final res = await _save(
         '/progress',
         data: request.toJson(),
       );
@@ -550,12 +587,12 @@ class ProgressProvider extends ChangeNotifier {
     bool isReview = false,
   }) async {
     try {
-      final res = await apiClient.dio.post(
+      final res = await _save(
         '/progress/platform',
         data: {
           'platform': platform.toLowerCase(),
           'problem_identifier': problemIdentifier,
-          if (confidence != null) 'confidence': confidence,
+          'confidence': ?confidence,
           if (isReview) 'is_review': true,
         },
       );
@@ -599,7 +636,7 @@ class ProgressProvider extends ChangeNotifier {
     required BuildContext context,
   }) async {
     try {
-      final response = await apiClient.dio.post(
+      final response = await _save(
         '/progress/revision/review',
         data: {
           'problem_id': problemId,

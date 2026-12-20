@@ -1,5 +1,5 @@
 import { useState, useCallback } from "react";
-import { api } from "../services/api";
+import { api, createSubmissionClient } from "../services/api";
 import { useApi } from "./useApi";
 
 export interface TopicStat {
@@ -30,6 +30,7 @@ interface PagedHistory {
 }
 
 export function useRevisionBank() {
+  const [saves] = useState(createSubmissionClient);
   const [page, setPage] = useState(1);
   const limit = 10;
 
@@ -52,13 +53,13 @@ export function useRevisionBank() {
     async (problemId: number, confidence: number) => {
       setSubmitting(true);
       try {
-        await api.submitRevisionReview({ problem_id: problemId, confidence });
+        await saves.submitRevisionReview({ problem_id: problemId, confidence });
         due.refetch();
       } finally {
         setSubmitting(false);
       }
     },
-    [due]
+    [due, saves]
   );
 
   const dueData = (due.data as RevisionItem[] | null) ?? null;

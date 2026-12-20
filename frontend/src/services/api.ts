@@ -151,25 +151,12 @@ export const api = {
       ...init,
     }),
 
-  // Progress
-  logProgress: (data: { intent_type: string, topics: { canonical_topic: string, question_count: number, difficulty?: string }[], note?: string, target_date?: string }, init?: RequestInit) =>
-    request<APIResponse<any>>("/progress", { method: "POST", body: JSON.stringify(data), ...init }),
-
-  logRestDay: (init?: RequestInit) =>
-    request<APIResponse<any>>("/progress/rest", { method: "POST", body: JSON.stringify({}), ...init }),
-
-  logPlatformProblem: (data: { platform: string; problem_identifier: string; confidence?: number | null }, init?: RequestInit) =>
-    request<APIResponse<any>>("/progress/platform", { method: "POST", body: JSON.stringify(data), ...init }),
-
   getExportUrl: (userId: string) => `${BASE}/users/${userId}/export`,
 
   // Revision Bank
   getDueRevisionItems: (init?: RequestInit) => request<any>("/progress/revision/due", init),
   getAllRevisionItems: (page = 1, limit = 10, init?: RequestInit) =>
     request<any>(`/progress/revision/all?page=${page}&limit=${limit}`, init),
-  submitRevisionReview: (data: { problem_id: number; confidence: number }, init?: RequestInit) =>
-    request<APIResponse<any>>("/progress/revision/review", { method: "POST", body: JSON.stringify(data), ...init }),
-
   // Admin Panel — protected by require_admin on the backend
   adminUsers: (init?: RequestInit) => request<APIResponse<{ users: any[]; total: number }>>("/admin/users", init),
 
@@ -207,3 +194,43 @@ export const api = {
       ...init,
     }),
 };
+
+// One instance per mounted form. Acknowledged saves always end the action.
+export function createSubmissionClient() {
+  const pending = new Map<string, { body: string; id: string }>();
+  async function submit(path: string, body: string) {
+    const previous = pending.get(path);
+    const action = previous?.body === body ? previous : { body, id: crypto.randomUUID() };
+    pending.set(path, action);
+    const finish = () => {
+      if (pending.get(path) === action) pending.delete(path);
+    };
+    try {
+      const response = await request<APIResponse<any>>(path, {
+        method: "POST", body,
+        headers: { "Content-Type": "application/json", "Idempotency-Key": action.id },
+      });
+      finish();
+      return response;
+    } catch (error) {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500 &&
+          ![408, 429].includes(error.status)) finish();
+      throw error;
+    }
+  }
+
+  return {
+    // Progress
+    logProgress: (data: { intent_type: string, topics: { canonical_topic: string, question_count: number, difficulty?: string }[], note?: string, target_date?: string }) =>
+      submit("/progress", JSON.stringify(data)),
+
+    logRestDay: () =>
+      submit("/progress/rest", JSON.stringify({})),
+
+    logPlatformProblem: (data: { platform: string; problem_identifier: string; confidence?: number | null }) =>
+      submit("/progress/platform", JSON.stringify(data)),
+
+    submitRevisionReview: (data: { problem_id: number; confidence: number }) =>
+      submit("/progress/revision/review", JSON.stringify(data)),
+  };
+}

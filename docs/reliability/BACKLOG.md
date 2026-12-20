@@ -52,3 +52,13 @@ Baseline from the verified 67b20e4 web build, one synthetic signed-in Chrome nav
 Combined mode waits up to 60 seconds for Uvicorn lifespan startup and listener binding before starting Discord. Unexpected API or bot termination fails the process so an external supervisor can restart it. SIGINT and SIGTERM request orderly shutdown. Standalone launch paths remain separate.
 
 Seven subprocess checks in tests/test_launcher_supervision.py passed using real loopback Uvicorn, a fixture ASGI lifespan and a simulated Discord client. They cover startup failure, occupied port, both unexpected component returns, SIGINT, SIGTERM and standalone modes. Full local backend suite including these checks passed 131/131 in 17.42 seconds with two deprecation warnings. No production, systemd restart or live Discord check. A running but unresponsive API still requires external health monitoring.
+
+## B1 and B2 · transactional saves and durable retry protection implemented locally
+
+Branch codex/submission-receipts builds on 2035b97 and the existing transactional saves. Apply 007_submission_receipts.sql as the trusted backend owner before releasing the API, then the clients. Verify owner access under RLS and denial for direct client roles before rollout. No startup migration or history backfill. Only disposable local PostgreSQL was used.
+
+The authenticated user and Idempotency-Key UUID identify a save. A per-user transaction lock serializes the receipt lookup, submission and receipt insert. Matching retries return the original response. Changed input or operation returns 409. Receipts keep the normalized request digest, response, key, owner and timestamp until account deletion. Monitor table growth. Never silently fall back to unkeyed writes on a receipt error.
+
+Web and Flutter retain one unresolved action per endpoint in the mounted form or user provider. Retry unchanged input there after an ambiguous failure. An acknowledged repeat or changed submission gets a fresh UUID. Replacing the pending action, remounting, reloading or restarting can lose the key. Check saved history before resubmitting then. Legacy clients and Discord without stable IDs retain previous behavior and can duplicate a committed save on retry.
+
+Local evidence: 143 backend tests passed with three deprecation warnings. Twelve receipt tests cover migration replay, rollback, post-commit response loss, concurrent replay, conflicts, intentional repeats, account isolation, malformed IDs and private note exclusion. Web build, submission-validation.cjs, 36 session/dashboard checks and two profile checks passed. Flutter passed 13 tests and targeted analysis. Client checks use fixtures. Production roles, live devices and live services remain unverified. B4 remains pending.
