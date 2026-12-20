@@ -18,7 +18,7 @@ import psycopg2
 import psycopg2.extras
 from rapidfuzz import process, fuzz
 
-from db.database import db_manager, _run_sync
+from db.database import DatabaseDeadlineExceeded, db_manager, _run_sync
 from utils.topic_extractor import normalize_topic
 from utils.resolvers.base import PlatformResolver, ResolvedProblem
 
@@ -89,6 +89,8 @@ class CodeforcesResolver(PlatformResolver):
                                 d["tags"] = json.dumps(d["tags"])
                             parsed.append(d)
                         return parsed
+            except DatabaseDeadlineExceeded:
+                raise
             except Exception as e:
                 logger.warning(f"Could not load Codeforces problems: {e}")
                 return []

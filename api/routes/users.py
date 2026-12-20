@@ -137,6 +137,8 @@ async def _get_user_or_404(identifier: str, current_user=None, *, repair: bool =
                 )
                 logger.info("Lazy self-heal: registered user %s on first /users/{id} hit", uid)
                 user = await database.get_user(uid)
+            except database.DatabaseDeadlineExceeded:
+                raise
             except Exception as e:
                 logger.warning("Lazy self-heal register_user failed for %s: %s", uid, e)
     else:

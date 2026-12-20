@@ -14,7 +14,7 @@ import psycopg2
 import psycopg2.extras
 from rapidfuzz import process, fuzz
 
-from db.database import db_manager, _run_sync
+from db.database import DatabaseDeadlineExceeded, db_manager, _run_sync
 from utils.topic_extractor import normalize_topic
 from utils.resolvers.base import PlatformResolver, ResolvedProblem
 
@@ -68,6 +68,8 @@ class LeetCodeResolver(PlatformResolver):
                                 d["topics"] = json.dumps(d["topics"])
                             parsed_rows.append(d)
                         return parsed_rows
+            except DatabaseDeadlineExceeded:
+                raise
             except Exception as e:
                 logger.warning(f"Could not load LeetCode problems for matching: {e}")
                 return []

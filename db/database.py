@@ -22,10 +22,15 @@ logger = logging.getLogger("dsa_bot.database")
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 from db.connection_pool import ConnectionPool
+from db import deadlines
 from contextlib import contextmanager
 
 class DatabaseUnavailable(RuntimeError):
     """A connection could not be used. Never replay a transaction body."""
+
+
+class DatabaseDeadlineExceeded(DatabaseUnavailable):
+    """A cancelled query or unavailable lock, without a broken connection."""
 
 
 def _connection_failure(exc):
@@ -66,6 +71,16 @@ class DatabaseManager:
 
     @contextmanager
     def get_connection(self):
+        try:
+            with self._lease() as conn:
+                yield conn
+        except (psycopg2.errors.QueryCanceled, psycopg2.errors.LockNotAvailable) as exc:
+            if not deadlines.interactive_scope.get():
+                raise
+            raise DatabaseDeadlineExceeded() from exc
+
+    @contextmanager
+    def _lease(self):
         active = getattr(self._submission, "connection", None)
         if active is not None:
             # Only the outer submission owns commit, rollback and lease return.
@@ -84,7 +99,7 @@ class DatabaseManager:
             try:
                 conn = pool.getconn()
                 with conn.cursor() as cursor:
-                    cursor.execute("SELECT 1")
+                    deadlines.probe(cursor)
                 break
             except BaseException as exc:
                 failed = isinstance(exc, psycopg2.Error) and _connection_failure(exc)
@@ -133,7 +148,8 @@ async def run_submission(user_id, operation):
         return await operation()
 
     def execute():
-        with db_manager.get_connection() as conn:
+        # Discord submissions also need a bounded per-user advisory lock.
+        with deadlines.interactive(), db_manager.get_connection() as conn:
             with conn.cursor() as cur:
                 # Transaction-scoped, including first submissions without a
                 # users row. READ COMMITTED sees the prior writer after waiting.

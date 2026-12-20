@@ -1,5 +1,6 @@
 import logging
 from uuid import UUID
+from db.database import DatabaseDeadlineExceeded
 from api.submission import receipted, request_id
 from fastapi import APIRouter, Depends, HTTPException, Body, Request, Query
 from fastapi import status as http_status
@@ -131,7 +132,7 @@ async def log_progress(
                 streak_longest=streak.get("longest_streak", 0)
             )
         )
-    except HTTPException:
+    except (HTTPException, DatabaseDeadlineExceeded):
         raise
     except Exception as e:
         logger.error(f"Error logging progress from web: {e}")
@@ -171,7 +172,7 @@ async def log_rest_day(
                 streak_longest=streak.get("longest_streak", 0)
             )
         )
-    except HTTPException:
+    except (HTTPException, DatabaseDeadlineExceeded):
         raise
     except Exception as e:
         logger.error(f"Error logging rest day from web: {e}")
@@ -251,7 +252,7 @@ async def log_platform_problem(
             ),
         )
 
-    except HTTPException:
+    except (HTTPException, DatabaseDeadlineExceeded):
         raise
     except Exception as e:
         logger.error(f"Error in platform log: {e}", exc_info=True)
@@ -291,7 +292,7 @@ async def get_due_revision_items(
         await _require_srs_enrolled(user_id)
         items = await database.get_due_revision_items(user_id, filter_mode=filter_mode)
         return items
-    except HTTPException:
+    except (HTTPException, DatabaseDeadlineExceeded):
         raise
     except Exception as e:
         logger.error(f"Error fetching due revision items: {e}", exc_info=True)
@@ -347,7 +348,7 @@ async def get_all_revision_items(
             total_reviews         = summary["total_reviews"],
             global_avg_confidence = summary["global_avg_confidence"],
         )
-    except HTTPException:
+    except (HTTPException, DatabaseDeadlineExceeded):
         raise
     except Exception as e:
         logger.error(f"Error fetching all revision items: {e}", exc_info=True)
@@ -463,7 +464,7 @@ async def submit_revision_review(
             interval_days=interval_days,
         )
 
-    except HTTPException:
+    except (HTTPException, DatabaseDeadlineExceeded):
         raise
     except Exception as e:
         logger.error(f"Error submitting revision review: {e}", exc_info=True)

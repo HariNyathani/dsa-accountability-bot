@@ -9,7 +9,7 @@ import logging
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
@@ -17,9 +17,20 @@ from api.middleware.error_handler import register_error_handlers
 from api.middleware.request_logger import RequestLoggingMiddleware
 from api.routes import health, users, leaderboard, analytics, summaries, reminders, auth, progress, admin
 
+from db import deadlines
+
 logger = logging.getLogger("dsa_bot.api")
 
 API_VERSION = "1.0.0"
+
+
+async def _interactive_database(request: Request):
+    # Batch operations retain database/role defaults, as do out-of-request jobs.
+    if request.scope["endpoint"] in (admin.admin_force_summary, users.export_user_data):
+        yield
+    else:
+        with deadlines.interactive():
+            yield
 
 
 def create_app() -> FastAPI:
@@ -50,6 +61,7 @@ def create_app() -> FastAPI:
         redoc_url="/redoc",
         openapi_url="/openapi.json",
         lifespan=lifespan,
+        dependencies=[Depends(_interactive_database)],
     )
 
     # ── CORS ─────────────────────────────────────────────────────────────

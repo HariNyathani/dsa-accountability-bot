@@ -22,7 +22,7 @@ Baseline from the verified 67b20e4 web build, one synthetic signed-in Chrome nav
 | B5 | D3 Undo can count a review as a solve | confirmed bug | M | H | M | **Implemented locally** on codex/undo-review-streak. See B5 verification below. |
 | B6 | H4 Seven public routes register before cache wrapping | confirmed bug | M | H | M | **Implemented locally** on codex/public-route-cache. See B6 verification below. |
 | B7 | D2 Weekly report GET persists streak recalculation | confirmed bug | M | H | M | **Implemented locally** on codex/read-only-weekly-report. See B7 verification below. |
-| B8 | D1 Effective query and lock deadlines unknown | needs verification | H | M | M | Inspect provider limits with approval. Rehearse slow queries and locks in isolation. |
+| B8 | D1 Effective query and lock deadlines unknown | needs verification | H | M | M | **Implemented locally** on codex/interactive-db-deadlines. Provider verification remains open. See B8 below. |
 | B9 | A1 Logout clears credentials but issued JWTs remain valid | optional improvement | H | H | H | Agree on revocation semantics and outage behaviour before changing session validation. |
 | B10 | B2 Exact-minute reminders can be missed | needs verification | M | M | M | Simulate a delayed tick and recovery without duplicate delivery. |
 | B11 | B3 Opt-out while a digest is queued | needs verification | M | M | L | Covered by B4 for opt-out before dispatch. An in-flight Discord send cannot be recalled. |
@@ -100,3 +100,20 @@ Before the fix, PostgreSQL rejected an INSERT in three route tests with read-onl
 The report still reads all daily statuses for live streaks. It does not repair historical data or guarantee a single snapshot across separate status and log reads. No live service checks.
 
 Full backend suite on disposable PostgreSQL passed 175/175 in 22.72 seconds with four deprecation warnings.
+
+## B8 · Interactive execution deadlines, local only
+
+### Evidence and scope
+
+The pre-change application pool on disposable PostgreSQL reported statement_timeout and lock_timeout both zero. A 250 ms sleep completed in 251 ms and an advisory lock waited 251 ms until explicitly released. No application SQL limit was installed. This confirms the local gap only. It does not establish the cause of a production failure.
+
+- Connection acquisition retains the existing five-second dial-slot wait, five-second libpq connect timeout and at most one retry of acquisition/probe on transport failure. TCP keepalives and the TCP user timeout concern transport failure. None caps running SQL.
+- Interactive API transactions and shared submission transactions (including Discord progress and undo) now default to DB_INTERACTIVE_STATEMENT_MS=5000 per statement and DB_INTERACTIVE_LOCK_MS=1000 per lock acquisition. These are configurable application choices, not measured provider values. Positive integer milliseconds only. A nonzero stricter inherited limit wins. Set lock below statement for distinct lock cancellation.
+- Transaction-local set_config replaces the checkout probe for this scope. The setup statement itself uses inherited limits. Commit and rollback restore session settings. Scheduled jobs, startup, CSV exports and forced weekly summaries retain inherited limits. Discord work outside shared submission transactions retains its previous limits.
+- Query cancellation or lock unavailability on interactive work uses the temporary database error path. No replay of application writes or automatic pool rotation. The database limits do not bound executor queues, pooler admission, stalled networks, cumulative transaction time or total HTTP duration. Web GETs currently have a ten-second per-attempt timer with one retry. Flutter uses separate 15-second connect, send and receive timers. No new HTTP cancellation or automatic mutation retry was introduced.
+
+### Verification and rollout decision
+
+On local fixtures, a 180 ms test limit canceled a three-second sleep in 181 ms (57014). A contended API submission with a 65 ms lock limit returned 503 in 96–121 ms across two runs. A separate row-lock test verified 55P03. Tests covered rollback after progress and review inserts, unchanged receipts, same-key recovery, preserved login, same backend PID reuse, stricter inherited session settings, and concurrent long-job isolation. The affected backend suite passed 70/70. The full backend suite passed 185/185 in 25.25 seconds with four deprecation warnings. Browser session tests passed 36/36, web retry checks passed, and Flutter passed 13/13 using fixtures.
+
+Before rollout, with separate authorization, inspect effective statement_timeout, lock_timeout, idle_in_transaction_session_timeout and any supported transaction_timeout through the actual application role and Supabase transaction pooler. Verify transaction-local settings are permitted, effective and cleared across leases, including after cancellation. Check pooler queue, gateway and proxy deadlines, then compare ordinary slow endpoints and write lock waits against the proposed limits. Tune against representative tail latencies and monitor cancellations, 503 rates and pool pressure. No live provider settings were checked.

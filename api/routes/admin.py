@@ -196,6 +196,8 @@ async def admin_sudo_log(
             acting_user_id=int(admin.id),
             override_date=validated_date,
         )
+    except database.DatabaseDeadlineExceeded:
+        raise
     except Exception as e:
         logger.error("Admin sudo-log error: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Internal error: {e}")
@@ -265,6 +267,8 @@ async def admin_sudo_rest(
             acting_user_id=int(admin.id),
             override_date=validated_date,
         )
+    except database.DatabaseDeadlineExceeded:
+        raise
     except Exception as e:
         logger.error("Admin sudo-rest error: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Internal error: {e}")
