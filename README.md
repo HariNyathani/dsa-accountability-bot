@@ -110,7 +110,7 @@ This platform fixes that. It lives inside your Discord server. You post your pro
 
 | Layer | Technology |
 |---|---|
-| **Discord Bot** | Python 3.11+, discord.py 2.3+, APScheduler |
+| **Discord Bot** | Python 3.12 (tested), discord.py 2.3+, APScheduler |
 | **NLP / Parsing** | Custom pipeline, RapidFuzz (fuzzy matching), regex |
 | **REST API** | FastAPI, Uvicorn, Pydantic v2 |
 | **Authentication** | Discord OAuth2, python-jose (JWT), httpx |
@@ -133,7 +133,7 @@ dsa-accountability-bot/
 ├── bot.py                    # Discord bot entry point (20+ commands, scheduler)
 ├── main.py                   # Unified startup (bot + API together)
 ├── config.py                 # Centralized config loader
-├── init_postgres.sql         # Database schema (6 tables)
+├── init_postgres.sql         # Base schema for fresh databases
 │
 ├── api/                      # FastAPI REST API
 │   ├── app.py                # App factory, CORS, middleware registration
@@ -289,8 +289,8 @@ DP:
 ## Setup & Installation
 
 ### Prerequisites
-- Python 3.11+
-- Node.js 18+ (for frontend)
+- Python 3.12 (tested)
+- Node.js 24 (tested for frontend)
 - PostgreSQL database (or a [Supabase](https://supabase.com) project — free tier works)
 - A Discord application with a bot token and OAuth2 credentials
 
@@ -302,11 +302,11 @@ cd dsa-accountability-bot
 
 ### 2. Set up Python environment
 ```bash
-python -m venv venv
+python -m venv .venv
 # Windows
-venv\Scripts\activate
+.venv\Scripts\activate
 # macOS/Linux
-source venv/bin/activate
+source .venv/bin/activate
 
 pip install -r requirements.txt
 ```
@@ -322,7 +322,8 @@ cp .env.example .env
 # This release checks an existing schema at startup. It never runs migrations.
 # Only for a NEW, empty development database, after verifying the libpq
 # service definition and supplying credentials via a protected passfile:
-PGSERVICE=dsabot_empty_dev psql -X -v ON_ERROR_STOP=1 -f init_postgres.sql
+PGSERVICE=dsabot_empty_dev psql -X -1 -v ON_ERROR_STOP=1 -f init_postgres.sql \
+  -f db/migrations/004_token_revocation.sql -f db/migrations/007_submission_receipts.sql
 ```
 
 ### 5. Sync problem databases (one-time)
@@ -343,11 +344,11 @@ python main.py
 ```bash
 cd frontend
 cp .env.example .env.local
-# Set VITE_API_URL=http://localhost:8000
+# Keep VITE_API_BASE_URL unset to use the local /api proxy.
 
-npm install
+npm ci
 npm run dev
-# Dashboard runs at http://localhost:5173
+# Dashboard runs at http://localhost:3000
 ```
 
 ---
@@ -380,29 +381,17 @@ GMAIL_APP_PASSWORD=          # Gmail App Password (not your login password)
 # ── Optional ──────────────────────────────────────────────────────
 GEMINI_API_KEY=              # Google Gemini API key for !insights command
 TIMEZONE=Asia/Kolkata        # Default timezone for new users
-FRONTEND_URL=http://localhost:5173
+FRONTEND_URL=http://localhost:3000
 ```
 
 ---
 
 ## Deployment
 
-### Render (Recommended — Free Tier)
-A `render.yaml` is included. Connect your GitHub repo to [Render](https://render.com), and it will auto-deploy the bot + API as a background worker.
-
-Set all environment variables in the Render dashboard under **Environment**.
-
-### Frontend
-Deploy the `frontend/` directory to [Vercel](https://vercel.com) or [Netlify](https://netlify.com):
-```bash
-cd frontend
-npm run build
-# Deploy the dist/ folder
-```
-Set `VITE_API_URL` to your Render API URL.
-
-### Database
-Use [Supabase](https://supabase.com) free tier. Create a project, grab the `DATABASE_URL` from **Settings → Database**, and run `init_postgres.sql` in the SQL editor.
+Use the [release and recovery checklist](docs/reliability/RELEASE-CHECKLIST.md).
+The Render worker blueprint and Procfile describe a process command only. They do
+not configure public HTTP routing, database provisioning or the VPS service.
+Keep the browser on one origin with /auth and /api routed to the API.
 
 ---
 
@@ -427,7 +416,7 @@ runner does not create, reset, or drop databases. Pure tests can run without a D
 
 ## Database Schema
 
-Six PostgreSQL tables:
+The base schema defines nine tables. Two additional tables support authentication and safe retries.
 
 | Table | Purpose |
 |---|---|
@@ -437,6 +426,10 @@ Six PostgreSQL tables:
 | `daily_status` | Posted flag + reminder-sent flags per user per day |
 | `streaks` | Current streak, longest streak, last post date |
 | `weekly_summaries` | Archived weekly reports |
+| `leetcode_problems`, `codeforces_problems` | Platform catalogs |
+| `revision_bank` | Per-user review schedules |
+| `revoked_tokens` | Session invalidation from 004 |
+| `submission_receipts` | Save retry results from 007 |
 
 Log entries store structured data as PostgreSQL JSONB, enabling efficient per-problem queries without schema migrations when the log format evolves.
 
