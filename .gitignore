@@ -45,4 +45,7 @@ Thumbs.db
 #scrap
 local.db
 test_rest.py
-sanitize_db.pyvenv/
+
+# Local Python environments
+.venv/
+venv/

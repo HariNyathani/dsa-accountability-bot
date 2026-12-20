@@ -308,8 +308,16 @@ python -m venv .venv
 # macOS/Linux
 source .venv/bin/activate
 
-pip install -r requirements.txt
+python -m pip install --require-hashes --only-binary=:all: -r requirements.lock
+python -m pip check
 ```
+
+The hash lock was tested on Linux x86-64 with Python 3.12. Use
+`requirements.txt` as the input for reviewed changes. To refresh, run
+`uv pip compile --python 3.12 --generate-hashes --no-header --no-annotate requirements.txt -o requirements.lock`
+in a clean build environment, review version changes and repeat the full disposable
+database suite before adopting the new lock. Other platforms may need separately
+validated resolutions. Do not reuse or version a generated virtual environment.
 
 ### 3. Configure environment variables
 ```bash
