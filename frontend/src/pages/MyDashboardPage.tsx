@@ -47,10 +47,10 @@ export default function MyDashboardPage() {
 
   const userInfo = useApi((signal) => api.user(uid, { signal }), [uid], enabled);
   const aggregate = useApi((signal) => api.dashboardAggregate(uid, { signal }), [uid], enabled);
+  const heatmap = useApi((signal) => api.heatmap(uid, { signal }), [uid], enabled);
   const sums = useApi((signal) => api.summaries(uid, { signal }), [uid], enabled);
   const remind = useApi((signal) => api.reminders(uid, { signal }), [uid], enabled);
   const activity = useApi((signal) => api.userActivity(uid, { signal }), [uid], enabled);
-  const heatmap = useApi((signal) => api.heatmap(uid, { signal }), [uid], enabled);
 
   // Not authenticated — friendly prompt
   if (!authLoading && !authenticated) {
