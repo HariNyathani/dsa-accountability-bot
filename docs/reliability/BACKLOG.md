@@ -21,7 +21,7 @@ Baseline from the verified 67b20e4 web build, one synthetic signed-in Chrome nav
 | B4 | H5 Missing settings and fresh schema default to enrolled | confirmed bug | H | H | M | **Implemented locally** on codex/revision-opt-in. See B4 verification below. |
 | B5 | D3 Undo can count a review as a solve | confirmed bug | M | H | M | **Implemented locally** on codex/undo-review-streak. See B5 verification below. |
 | B6 | H4 Seven public routes register before cache wrapping | confirmed bug | M | H | M | **Implemented locally** on codex/public-route-cache. See B6 verification below. |
-| B7 | D2 Weekly report GET persists streak recalculation | confirmed bug | M | H | M | Run reports with a read-only connection and compare results. |
+| B7 | D2 Weekly report GET persists streak recalculation | confirmed bug | M | H | M | **Implemented locally** on codex/read-only-weekly-report. See B7 verification below. |
 | B8 | D1 Effective query and lock deadlines unknown | needs verification | H | M | M | Inspect provider limits with approval. Rehearse slow queries and locks in isolation. |
 | B9 | A1 Logout clears credentials but issued JWTs remain valid | optional improvement | H | H | H | Agree on revocation semantics and outage behaviour before changing session validation. |
 | B10 | B2 Exact-minute reminders can be missed | needs verification | M | M | M | Simulate a delayed tick and recovery without duplicate delivery. |
@@ -90,3 +90,13 @@ Requests carrying Authorization or the session cookie bypass reads and writes an
 Local ASGI probe with fixed adapter fixtures, three sequential anonymous requests per handler. Before the patch, 21 requests invoked the database helpers 21 times. Afterward, the same requests invoked them seven times. These are adapter calls, not SQL statement counts or a production latency estimate. On disposable PostgreSQL, spies around the real adapters confirmed one cold call, no further calls for repeats, one per changed valid input, and a new call at 60 seconds using a controlled monotonic clock. Overview has no query parameters. Cookie and bearer requests each called through on every request.
 
 Targeted public-cache and account-boundary suites passed 22/22. Full backend suite passed 171/171 in 22.62 seconds with four deprecation warnings. Tests include response model validation, aliases, changed pagination, sorting, limits and time windows, failed-read recovery, authenticated bypass and owner-only isolation. No live traffic or proxy checks.
+
+## B7 · Read-only weekly report, local only
+
+The weekly-report GET resolves the owner without account repair and computes live streaks from daily statuses using the owner's local date. It uses the same status rows for the selected week's totals, avoiding a second status query. Current and previous reports retain the existing week boundaries, log counts, topics and live streak semantics. Missing or stale stored streaks stay untouched. A missing user returns 404 without provisioning, even if a legacy installation has orphaned records. Other account lookups retain their repair behavior.
+
+Before the fix, PostgreSQL rejected an INSERT in three route tests with read-only transactions. Afterward, all 27 focused report, timezone, undo and account-boundary tests passed. The route tests enforce transaction_read_only on every checkout, compare stored snapshots and assert exact report data for current, default and previous weeks across a year boundary. They cover numeric IDs, aliases, cookie and bearer sessions, anonymous and non-owner denials, private/no-store responses, empty activity and absent or stale streak rows. Scheduled summary generation with sending disabled and explicit recalculation still persist results.
+
+The report still reads all daily statuses for live streaks. It does not repair historical data or guarantee a single snapshot across separate status and log reads. No live service checks.
+
+Full backend suite on disposable PostgreSQL passed 175/175 in 22.72 seconds with four deprecation warnings.

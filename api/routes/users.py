@@ -116,7 +116,7 @@ def _validate_username(username: str) -> tuple[bool, str]:
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
-async def _get_user_or_404(identifier: str, current_user=None) -> dict:
+async def _get_user_or_404(identifier: str, current_user=None, *, repair: bool = True) -> dict:
     """Smart resolver: numeric Discord ID → get_user, else → get_user_by_username.
 
     When the identifier is a numeric Discord ID and the caller is the
@@ -127,8 +127,8 @@ async def _get_user_or_404(identifier: str, current_user=None) -> dict:
     """
     if re.fullmatch(r'\d{17,21}', identifier):
         uid = int(identifier)
-        user = await database.get_user(uid)
-        if not user and current_user is not None and str(current_user.id) == identifier:
+        user = await database.get_user(uid, repair=repair)
+        if repair and not user and current_user is not None and str(current_user.id) == identifier:
             try:
                 await database.register_user(
                     uid,
@@ -372,11 +372,19 @@ async def update_srs_enrollment(
 # ── Dashboard Aggregate ──────────────────────────────────────────────────────
 
 async def owned_progress(user_id: str, current_user=Depends(get_current_user)) -> dict:
+    return await _resolve_owned_progress(user_id, current_user, repair=True)
+
+
+async def read_only_owned_progress(user_id: str, current_user=Depends(get_current_user)) -> dict:
+    return await _resolve_owned_progress(user_id, current_user, repair=False)
+
+
+async def _resolve_owned_progress(user_id: str, current_user, *, repair: bool) -> dict:
     """Authorize both Discord IDs and vanity aliases before loading progress."""
     _require_auth(current_user)
     if user_id.isdigit() and len(user_id) >= 17:
         _verify_owner(user_id, current_user)
-    resolved = await _get_user_or_404(user_id)
+    resolved = await _get_user_or_404(user_id, repair=repair)
     _verify_owner(str(resolved["user_id"]), current_user)
     return resolved
 

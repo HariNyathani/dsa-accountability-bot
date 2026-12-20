@@ -10,12 +10,12 @@ from collections import Counter
 
 from fastapi import APIRouter, Depends, Query
 
-from api.routes.users import owned_progress
+from api.routes.users import owned_progress, read_only_owned_progress
 from api.schemas.common import APIResponse
 from api.schemas.summaries import SummaryHistory, WeeklyReport, WeeklySummary
 from db import database
-from utils.streak_utils import recalculate_streak
-from utils.time_utils import last_week_boundaries, week_boundaries
+from utils.streak_utils import calculate_streak
+from utils.time_utils import last_week_boundaries, today_str, week_boundaries
 
 logger = logging.getLogger("dsa_bot.api.summaries")
 
@@ -71,7 +71,7 @@ async def get_summaries(user_id: str, resolved: dict = Depends(owned_progress)):
 )
 async def get_weekly_report(
     user_id: str,
-    resolved: dict = Depends(owned_progress),
+    resolved: dict = Depends(read_only_owned_progress),
     week: str = Query("last", description="'current' or 'last'"),
 ):
     uid_int = resolved["user_id"]
@@ -80,11 +80,12 @@ async def get_weekly_report(
     else:
         ws, we = last_week_boundaries()
 
-    statuses = await database.get_daily_statuses_range(uid_int, ws, we)
+    # Streaks are live even when the selected week is historical.
+    statuses = await database.get_all_daily_statuses(uid_int)
     logs = await database.get_progress_logs(uid_int, ws, we)
-    streak = await recalculate_streak(uid_int)
+    streak = calculate_streak(statuses, today_str(resolved.get("timezone", "")))
 
-    dp = sum(1 for s in statuses if s["posted_flag"])
+    dp = sum(1 for s in statuses if ws <= s["date"] <= we and s["posted_flag"])
     cons = round((dp / 7) * 100, 1) if dp else 0.0
 
     all_t: list[str] = []

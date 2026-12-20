@@ -3,28 +3,19 @@ Streak calculation utilities.
 """
 
 import logging
-from datetime import timedelta
 from utils.time_utils import parse_date, today_str, is_consecutive
 from db import database
 
 logger = logging.getLogger("dsa_bot.streak")
 
 
-async def recalculate_streak(user_id: int) -> dict:
-    """
-    Recalculate current and longest streak from daily_status rows.
-    Returns {"current_streak": int, "longest_streak": int, "last_post_date": str | None}.
-    """
-    user = await database.get_user(user_id)
-    user_tz = user.get("timezone", "") if user else ""
-    statuses = await database.get_all_daily_statuses(user_id)
-
+def calculate_streak(statuses: list[dict], today: str) -> dict:
+    """Compute live streaks from all daily statuses and the user's local date."""
     posted_dates = sorted(
         [s["date"] for s in statuses if s["posted_flag"]],
     )
 
     if not posted_dates:
-        await database.update_streak(user_id, 0, 0, None)
         return {"current_streak": 0, "longest_streak": 0, "last_post_date": None}
 
     # Walk through posted dates and compute streaks
@@ -40,7 +31,6 @@ async def recalculate_streak(user_id: int) -> dict:
     last_post = posted_dates[-1]
 
     # If last post is not today or yesterday, current streak is 0
-    today = today_str(user_tz)
     today_date = parse_date(today)
     last_post_date = parse_date(last_post)
     diff = (today_date - last_post_date).days
@@ -50,12 +40,20 @@ async def recalculate_streak(user_id: int) -> dict:
     # diff == 1 means yesterday — streak is still "alive" but not yet extended today
     # diff == 0 means today — streak includes today
 
-    await database.update_streak(user_id, current, longest, last_post)
     return {
         "current_streak": current,
         "longest_streak": longest,
         "last_post_date": last_post,
     }
+
+
+async def recalculate_streak(user_id: int) -> dict:
+    """Recompute and persist streaks for intentional write paths."""
+    user = await database.get_user(user_id)
+    statuses = await database.get_all_daily_statuses(user_id)
+    result = calculate_streak(statuses, today_str(user.get("timezone", "") if user else ""))
+    await database.update_streak(user_id, **result)
+    return result
 
 
 async def on_post(user_id: int, post_date: str) -> dict:

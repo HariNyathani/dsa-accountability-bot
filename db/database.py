@@ -261,7 +261,7 @@ async def update_user_email(user_id: int, email: str):
     return await _run_sync(_sync)
 
 
-async def get_user(user_id: int) -> Optional[dict]:
+async def get_user(user_id: int, *, repair: bool = True) -> Optional[dict]:
     def _sync():
         with db_manager.get_connection() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
@@ -272,6 +272,9 @@ async def get_user(user_id: int) -> Optional[dict]:
                     if 'created_at' in d and d['created_at']:
                         d['created_at'] = str(d['created_at'])
                     return d
+
+                if not repair:
+                    return None
 
                 # Auto-heal
                 cur.execute("""
