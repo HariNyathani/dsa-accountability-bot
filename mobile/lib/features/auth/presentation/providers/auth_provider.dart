@@ -58,10 +58,14 @@ class AuthProvider extends ChangeNotifier {
     final id = _userId;
     final generation = _generation;
     if (id == null || _disposed || _checkingGeneration == generation ||
-        _status != AuthStatus.authenticated) return;
+        _status != AuthStatus.authenticated) {
+      return;
+    }
     try {
       if (await _storage.readToken() != token || _disposed ||
-          generation != _generation) return;
+          generation != _generation) {
+        return;
+      }
       _checkingGeneration = generation + 1;
       await _verify(token, id);
     } catch (_) {
