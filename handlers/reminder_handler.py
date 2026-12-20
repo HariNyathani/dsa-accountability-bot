@@ -71,12 +71,16 @@ async def _check_user_reminders(bot: discord.Client, user: dict):
         delay = minute - (hour * 60 + offset)
         if not 0 <= delay <= CATCH_UP_MINUTES:
             continue
+        key = (user_id, kind)
+        if _attempts.get(key) == today:
+            continue
+        # A failed pre-send read is safe to retry on the next tick.
+        streak = await database.get_streak(user_id) if kind == "final" else {}
         # Recheck posting immediately before a due send, including after
         # earlier recipients have taken time. Idle users need no status read.
         status = await database.get_daily_status(user_id, today)
         if status and (status["posted_flag"] or status[kind + "_sent"]):
             continue
-        key = (user_id, kind)
         if _attempts.get(key) == today:
             continue
         # No await between the check and reservation. Do not blindly resend
@@ -85,7 +89,7 @@ async def _check_user_reminders(bot: discord.Client, user: dict):
         if kind == "warn":
             await _send_warn_reminder(bot, user_id, today)
         elif kind == "final":
-            await _send_final_reminder(bot, user_id, today)
+            await _send_final_reminder(bot, user_id, today, streak.get("current_streak", 0))
         else:
             await _send_email_escalation(bot, user_id, user, today)
 
@@ -108,10 +112,8 @@ async def _send_warn_reminder(bot: discord.Client, user_id: int, today: str):
         logger.error(f"Failed to send warning DM to {user_id}")
 
 
-async def _send_final_reminder(bot: discord.Client, user_id: int, today: str):
+async def _send_final_reminder(bot: discord.Client, user_id: int, today: str, current: int):
     """Send final alert DM."""
-    streak = await database.get_streak(user_id)
-    current = streak.get("current_streak", 0)
 
     message = (
         "🚨 **FINAL DSA Progress Alert**\n\n"

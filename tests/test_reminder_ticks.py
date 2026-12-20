@@ -81,3 +81,21 @@ async def test_idle_tick_cost_and_daily_tracking(client, monkeypatch):
     with original() as conn, conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM daily_status WHERE date='2026-12-20'")
         assert cur.fetchone()[0] == 100
+
+
+async def test_pre_dispatch_read_outage_then_recovery(tick, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "get_streak", AsyncMock(side_effect=db.DatabaseUnavailable()))
+        assert await tick("22:30") == 0
+    assert await tick("22:31") == 1
+    assert await tick("22:32") == 1
+
+
+async def test_late_email_only_once(tick, monkeypatch):
+    from unittest.mock import Mock
+    mail = Mock(return_value=True)
+    monkeypatch.setattr(reminders, "send_reminder_email_to", mail)
+    await db.update_user_email(UID, "fixture@example.invalid")
+    assert await tick("23:02") == 1
+    assert await tick("23:03") == 1
+    mail.assert_called_once_with("2026-12-20", "fixture@example.invalid")
