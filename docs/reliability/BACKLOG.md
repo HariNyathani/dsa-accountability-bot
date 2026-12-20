@@ -24,22 +24,22 @@ Baseline from the verified 67b20e4 web build, one synthetic signed-in Chrome nav
 | B7 | D2 Weekly report GET persists streak recalculation | confirmed bug | M | H | M | **Implemented locally** on codex/read-only-weekly-report. See B7 verification below. |
 | B8 | D1 Effective query and lock deadlines unknown | needs verification | H | M | M | **Implemented locally** on codex/interactive-db-deadlines. Provider verification remains open. See B8 below. |
 | B9 | A1 Logout clears credentials but issued JWTs remain valid | optional improvement | H | H | H | **Implemented locally** on codex/session-revocation. Review the restoration availability tradeoff and rollout checks below. |
-| B10 | B2 Exact-minute reminders can be missed | needs verification | M | M | M | Simulate a delayed tick and recovery without duplicate delivery. |
-| B11 | B3 Opt-out while a digest is queued | needs verification | M | M | L | Covered by B4 for opt-out before dispatch. An in-flight Discord send cannot be recalled. |
-| B12 | D4 Heatmap SQL includes an extra day and uses a different clock | confirmed bug | M | H | M | Verify exactly 365 local dates and matching visible totals across midnight. |
-| B13 | F2 Aggregate loads and decodes all progress history | optional improvement | M | H | M | Benchmark long histories and compare totals before narrowing queries. |
-| B14 | B1 Sequential reminder loop does DB work before time checks | optional improvement | M | H | M | Measure tick duration and batch eligible users while preserving delivery flags. |
-| B15 | F3 Overview and rankings repeat leaderboard work | optional improvement | M | H | L | Re-measure after B6 and share public computations only if still needed. |
+| B10 | B2 Exact-minute reminders can be missed | confirmed bug | M | H | M | Implemented and tested · bounded catch-up, single scheduler. See limitations below. |
+| B11 | B3 Opt-out while a digest is queued | needs verification | M | M | L | Already covered by B4 · rechecked consent before dispatch. |
+| B12 | D4 Heatmap SQL includes an extra day and uses a different clock | confirmed bug | M | H | M | Implemented and tested · owner-local inclusive 365-day window. |
+| B13 | F2 Aggregate loads and decodes all progress history | optional improvement | M | H | M | Implemented and tested · projected chart fields and weighted counts. |
+| B14 | B1 Sequential reminder loop does DB work before time checks | optional improvement | M | H | M | Implemented and tested · batch daily tracking without losing idle dates. |
+| B15 | F3 Overview and rankings repeat leaderboard work | optional improvement | M | H | L | Implemented and tested · overlap sharing for anonymous reads only. |
 
-## Later client and maintenance work · not started
+## Later client and maintenance work · local results below
 
 | Rank | Finding | Classification | Impact | Confidence | Fix risk | Next step |
 |---|---|---|---|---|---|---|
-| N1 | M2 Mid-session mobile 401 handling varies | needs verification | M | M | M | Exercise expired and replaced sessions. Preserve valid sessions on transient failures. |
-| N2 | F1 Six initial dashboard reads | optional improvement | M | H | M | Compare deferred below-fold loads against first usable heatmap, scroll delay and request count. |
-| N3 | F5 Two review refresh triggers | needs verification | L | M | L | Count requests after one review before removing one trigger. React may batch them. |
-| N4 | Deployment and provisioning drift | optional improvement | M | H | M | Compare fresh install, versioned service paths and recovery instructions with the approved release. |
-| N5 | Tracked virtual environment | optional improvement | L | H | M | Confirm clean reproducible builds before removing tracked generated dependencies. |
+| N1 | M2 Mid-session mobile 401 handling varies | confirmed bug | M | H | M | Implemented and tested · confirm expiration for the matching mobile token. |
+| N2 | F1 Six initial dashboard reads | optional improvement | M | H | M | Implemented and tested · request ordering. Deferral was not justified. |
+| N3 | F5 Two review refresh triggers | optional improvement | L | H | L | No change justified · one due and one history read per save. |
+| N4 | Deployment and provisioning drift | optional improvement | M | H | M | Implemented and tested locally · see RELEASE-CHECKLIST.md. |
+| N5 | Tracked virtual environment | optional improvement | L | H | M | Implemented and tested · clean lock installation before untracking generated files. |
 
 ## Already addressed or packaged
 
@@ -137,3 +137,32 @@ Before rollout verify the existing table, primary key and backend SELECT and INS
 Synthetic cookie and bearer sessions covered same-account independent issuance, legacy credentials, expired and invalid tokens, repeated logout, both credentials present, protected progress and admin denial, lookup and write outages, and a lost acknowledgment after commit. The existing receipt failure injection now waits for the receipt insert so the preceding revocation lookup cannot trigger it. Focused backend tests passed 45/45. Full backend tests passed 192/192 in 22.81 seconds with four deprecation warnings. Flutter passed 17 tests, including replacement credentials and retry after failed logout. Targeted Flutter analysis reports two pre-existing context diagnostics in the profile SRS toggle at lines 418 and 427. No live OAuth, production, external Discord or physical-device validation.
 
 Web build passed. Browser fixtures passed 39 session, dashboard and explicit logout checks, both profile checks and the submission retry script.
+
+## B10 through N5 · local evidence from codex/remaining-audit
+
+Base 78ec05e. Timings are measurements of synthetic fixtures, not production estimates.
+
+### Delivery and calendar
+
+- **B10** · bdbf959 and 6269b81. Before the change, the three-minute-late tick did not send and overlapping ticks with a failed delivery acknowledgment sent twice. A five-minute inclusive local catch-up window now covers each warning, final alert and escalation without crossing dates. Durable daily flags suppress acknowledged repeats across restarts. A per-process guard prevents repeated attempts after ambiguous delivery. Suppression favors avoiding repeat texts over automatic retries after a provider failure. A pre-dispatch database failure is retryable within the window.
+- **B10 limit** · Run one scheduler. A crash after external acceptance but before recording success can still duplicate delivery on restart. Durable coordination across processes would require a separately reviewed outbox with a unique user, local date, stage and channel key, a lease, outcome and provider receipt. Even that cannot guarantee exactly-once delivery without provider idempotency or reconciliation. No schema change was made.
+- **B11** · de11555, already covered. The fake sender test rechecked opt-out, deactivation and failed eligibility reads between selection and send. No second implementation. Withdrawal cannot recall a Discord send already in flight.
+- **B12** · 713a040. An instant around leap day resolved to February 29 in Los Angeles and March 1 in Kiritimati. Real SQL excluded older and future solves and rests. Both windows contained 365 active dates. The web grid rendered 365 cells ending on the supplied day. Flutter counted distinct visible monthly dates while retaining the annual total.
+
+### Measured backend work
+
+- **B13** · 17c9c48. Five routed reads of 5,000 mixed entries, including plans, rest, reviews and legacy topics, had local medians of 223.9 ms before and 82.5 ms after. Full data payloads matched, including 9,000 topic mentions and 5,000 questions. The adapter still scans qualifying history. It skips unused text, plan/rest rows and unnecessary JSON re-encoding.
+- **B14** · 8a8f1bd. Two idle ticks for 100 tracked accounts each went from 201 checkouts (176.57 and 137.68 ms) to two (10.69 and 6.68 ms). All 100 daily rows remained. Due recipients still receive an individual posting and delivery check before dispatch.
+- **B15** · 48d7f5e. A simultaneous anonymous overview and top-five dashboard request previously made two ranking calls. Now it makes one. Repeating both within the TTL adds zero. Authenticated calls still make two. No new persistent cache or personalized sharing.
+
+### Clients and release
+
+- **N1** · 9b5d9b4 and 3119415. Mid-session 401 previously left the shell authenticated. Dio now asks the independent session verifier about the matching credential. A second 401 clears it. A replacement token, 403 or valid session is preserved. Offline or 503 verification retains credentials and offers retry. Requests are never replayed.
+- **N2** · 95212ec. Three browser loads per viewport and concurrency setting with 100 ms simulated reads. With three slots, median heatmap readiness was 227 ms at both widths before and 124 ms desktop / 126 ms mobile after reordering. Gating three secondary reads yielded 125 / 121 ms but added 127 / 139 ms until lower content was ready, versus 95 / 93 ms after reordering. With six slots the median changed from 119 / 133 to 131 / 123 ms. Keep six independent reads and prioritize the heatmap. No universal speedup is claimed.
+- **N3** · 95212ec. Each measured review on desktop and mobile produced one POST, one due GET and one history GET. React batched the updates. The browser regression checks these counts and preserves the existing behavior.
+- **N4** · b9c8437. README setup now includes the two existing additional tables, correct local proxy and port. RELEASE-CHECKLIST.md distinguishes the recorded service layout from proposed versioned targets and covers rollback compatibility. Local startup and disposable provisioning were tested. Current service paths, grants, proxy and restore readiness require separate checks.
+- **N5** · 6f4219b and db83e12. On Linux x86-64, Python 3.12.14 and uv 0.11.26, all 73 pinned packages installed from hash-verified wheels in a fresh environment and passed dependency checks. A clean source archive excluding venv passed 200 tests before index-only untracking. Git went from 7,548 tracked environment files to zero, with all 7,548 files still on disk. No history rewrite. Build new releases in separate directories because switching an old checkout across the removal commit can affect tracked files.
+
+### Final regression evidence
+
+The locked Python environment passed 202 tests with four deprecation warnings in 28.18 seconds on a fresh socket-only PostgreSQL database, including the final pre-dispatch recovery and email tests. Clean npm ci and production build passed. Chrome passed 39 session/dashboard/logout checks, two profile checks, 12 timed dashboard loads and two review flows. The web submission script passed. Flutter 3.44.2 restored its lock offline and passed 24 tests. Analysis still reports three pre-existing unused-code warnings in leaderboard/revision screens and two pre-existing asynchronous context notices in the profile tab. No external sending, live accounts, provider access, release switch or new migration.
