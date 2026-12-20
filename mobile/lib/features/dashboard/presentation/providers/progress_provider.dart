@@ -599,7 +599,7 @@ class ProgressProvider extends ChangeNotifier {
     required BuildContext context,
   }) async {
     try {
-      await apiClient.dio.post(
+      final response = await apiClient.dio.post(
         '/progress/revision/review',
         data: {
           'problem_id': problemId,
@@ -613,8 +613,20 @@ class ProgressProvider extends ChangeNotifier {
           .where((item) => item.problemId != problemId)
           .toList();
 
-      // Optimistic local update for the "all" cache — bump confidence,
-      // lastReviewedAt, reviewCount in place.  Stays in the bank.
+      // Use the server schedule even if the device clock is skewed.
+      final body = response.data;
+      final next = body is Map ? body['next_review_at'] : null;
+      final interval = body is Map ? body['interval_days'] : null;
+      if (next is! String || DateTime.tryParse(next) == null || interval is! num) {
+        // The write succeeded. Refresh from a read instead of replaying it.
+        invalidateRevisionCache();
+        await fetchAllRevisionItems(
+          page: _currentRevisionPage,
+          filterMode: _currentFilterMode,
+        );
+        return true;
+      }
+
       for (final page in _revisionPageCacheAll.keys) {
         final items = _revisionPageCacheAll[page]!;
         final index = items.indexWhere((item) => item.problemId == problemId);
@@ -627,14 +639,12 @@ class ProgressProvider extends ChangeNotifier {
             difficulty: oldItem.difficulty,
             topics: oldItem.topics,
             confidenceLast: confidence,
-            nextReviewAt: oldItem.nextReviewAt,
+            nextReviewAt: next,
             firstSolvedAt: oldItem.firstSolvedAt,
             lastReviewedAt: DateTime.now().toUtc().toIso8601String(),
             reviewCount: oldItem.reviewCount + 1,
-            daysRemaining: oldItem.daysRemaining,
+            daysRemaining: interval.toDouble(),
           );
-          // Only need to update it once.
-          break;
         }
       }
 

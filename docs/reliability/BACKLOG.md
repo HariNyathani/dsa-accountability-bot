@@ -1,0 +1,48 @@
+# DSABot prioritized backlog
+
+Base 67b20e4 · 20 December 2026 · Local review only. Rank is within each batch. H, M and L mean high, medium and low. Impact measures user harm or benefit. Confidence reflects available evidence. Fix risk reflects the chance of disrupting existing behaviour. “Confirmed bug” identifies a code defect, without attributing a live incident to it.
+
+## Client batch one · implemented locally
+
+| Rank | Finding | Classification | Impact | Confidence | Fix risk | Acceptance |
+|---|---|---|---|---|---|---|
+| C1 | F4 Personal dashboard masks failures as empty data | confirmed bug | H | H | L | Retry only the failed section. Keep unaffected cards and previously loaded values visible. |
+| C2 | M1 Flutter keeps the old review schedule | confirmed bug | M | H | L | Use server date and interval. Missing fields trigger a read without repeating the write. |
+
+Baseline from the verified 67b20e4 web build, one synthetic signed-in Chrome navigation per viewport. After /auth/me, six requests started over 7 ms on desktop and 5 ms on mobile. They fetched user details, aggregate, summaries, reminders, recent activity and heatmap. This measures browser request starts against local fixtures, not network latency. Initial loading is unchanged.
+
+## Backend batch · approval required
+
+| Rank | Finding | Classification | Impact | Confidence | Fix risk | Next acceptance check |
+|---|---|---|---|---|---|---|
+| B1 | H1 Progress saves commit in pieces and race daily limits | confirmed bug | H | H | H | Atomically save log, daily status and streak. Test interruption after insert, duplicate submission and concurrent limits. |
+| B2 | H3 Review rescheduling and history commit independently | confirmed bug | H | H | H | Fail the history insert and verify the schedule and count roll back. A repeated submission must count once. |
+| B3 | H2 API daemon thread can exit unnoticed by launcher | confirmed bug | H | H | M | Supervise API and bot independently. Simulate API startup failure without duplicating bot jobs. |
+| B4 | H5 Missing settings and fresh schema default to enrolled | confirmed bug | H | H | M | Require explicit consent for delivery, missing rows and fresh installs. Preserve deliberate opt-ins. Never repeat the bulk reset. |
+| B5 | D3 Undo can count a review as a solve | confirmed bug | M | H | M | Undo the only original solve on a review day. Verify the posting flag and streak. |
+| B6 | H4 Seven public routes register before cache wrapping | confirmed bug | M | H | M | Count DB calls through routed requests, test separation by query and expiration. Keep private data uncached. |
+| B7 | D2 Weekly report GET persists streak recalculation | confirmed bug | M | H | M | Run reports with a read-only connection and compare results. |
+| B8 | D1 Effective query and lock deadlines unknown | needs verification | H | M | M | Inspect provider limits with approval. Rehearse slow queries and locks in isolation. |
+| B9 | A1 Logout clears credentials but issued JWTs remain valid | optional improvement | H | H | H | Agree on revocation semantics and outage behaviour before changing session validation. |
+| B10 | B2 Exact-minute reminders can be missed | needs verification | M | M | M | Simulate a delayed tick and recovery without duplicate delivery. |
+| B11 | B3 Opt-out while a digest is queued | needs verification | M | M | L | Simulate consent withdrawal between selection and delivery. |
+| B12 | D4 Heatmap SQL includes an extra day and uses a different clock | confirmed bug | M | H | M | Verify exactly 365 local dates and matching visible totals across midnight. |
+| B13 | F2 Aggregate loads and decodes all progress history | optional improvement | M | H | M | Benchmark long histories and compare totals before narrowing queries. |
+| B14 | B1 Sequential reminder loop does DB work before time checks | optional improvement | M | H | M | Measure tick duration and batch eligible users while preserving delivery flags. |
+| B15 | F3 Overview and rankings repeat leaderboard work | optional improvement | M | H | L | Re-measure after B6 and share public computations only if still needed. |
+
+## Later client and maintenance work · not started
+
+| Rank | Finding | Classification | Impact | Confidence | Fix risk | Next step |
+|---|---|---|---|---|---|---|
+| N1 | M2 Mid-session mobile 401 handling varies | needs verification | M | M | M | Exercise expired and replaced sessions. Preserve valid sessions on transient failures. |
+| N2 | F1 Six initial dashboard reads | optional improvement | M | H | M | Compare deferred below-fold loads against first usable heatmap, scroll delay and request count. |
+| N3 | F5 Two review refresh triggers | needs verification | L | M | L | Count requests after one review before removing one trigger. React may batch them. |
+| N4 | Deployment and provisioning drift | optional improvement | M | H | M | Compare fresh install, versioned service paths and recovery instructions with the approved release. |
+| N5 | Tracked virtual environment | optional improvement | L | H | M | Confirm clean reproducible builds before removing tracked generated dependencies. |
+
+## Already addressed or packaged
+
+- dc03439 is the last documented production baseline. Pool recovery, temporary session failure handling and owner-only progress protection are retained. c8fab4e remains the documented fallback.
+- 67b20e4 already packages leaderboard counters, the private-chart explanation, removal of a redundant profile stats call and hover rendering improvements. Package SHA-256 c906616d5c712eb18836e5239dddf98101230b242a54c94233640eb11831a103 matched locally. Public dashboard sections already have retries. Other users’ private charts remain an intentional access boundary.
+- The previous authorized production SRS reset and off default were recorded separately. B4 addresses future provisioning and missing preferences. No live check or settings operation was performed here.

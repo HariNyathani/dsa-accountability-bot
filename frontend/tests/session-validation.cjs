@@ -62,6 +62,32 @@ const cookie = { url: origin, name: "dsa_session", value: "synthetic", httpOnly:
           console.log("PASS", isMobile ? "mobile" : "desktop", target, error || "connectionreset");
         }
       }
+      for (const [suffix, label] of [
+        ["/dashboard-aggregate", "Stats and charts"],
+        ["/activity", "Recent activity"],
+        ["/summaries/" + user.id, "Weekly summaries"],
+        ["/reminders/" + user.id, "Reminder settings"],
+      ]) {
+        target = suffix;
+        status = 503;
+        calls = 0;
+        await page.reload();
+        const message = page.getByText(label + " could not be loaded.", { exact: true });
+        await message.waitFor();
+        await grid.waitFor();
+        assert.equal(calls, 2);
+        if (suffix === "/dashboard-aggregate") {
+          assert.equal(await page.getByText(/No topics yet|No difficulty data|No data yet/).count(), 0);
+        }
+        if (suffix.startsWith("/summaries/")) assert.equal(await page.getByText("No summaries yet").count(), 0);
+        status = 200;
+        await page.getByRole("button", {name: "Retry", exact: true}).click();
+        await page.waitForLoadState("networkidle");
+        await message.waitFor({state: "hidden"});
+        assert.equal(calls, 3);
+        await sameCookie();
+        console.log("PASS", isMobile ? "mobile" : "desktop", label, "503 recovery");
+      }
       await context.close();
     }
   } finally { await browser.close(); }

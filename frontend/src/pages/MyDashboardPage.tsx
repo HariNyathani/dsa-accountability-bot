@@ -28,6 +28,17 @@ const DiscordGlyph = () => (
   </svg>
 );
 
+function sectionError(section: { error: string | null; data: unknown; refetch: () => void }, label: string) {
+  if (!section.error) return null;
+  if (!section.data) return <ErrorState message={label + " could not be loaded."} onRetry={section.refetch} />;
+  return (
+    <div role="status">
+      Showing previous data. {label} could not be refreshed.{" "}
+      <Button variant="outline" size="sm" onClick={section.refetch}>Retry</Button>
+    </div>
+  );
+}
+
 export default function MyDashboardPage() {
   const { user, authenticated, loading: authLoading } = useAuth();
   const nav = useNavigate();
@@ -133,7 +144,8 @@ export default function MyDashboardPage() {
       )}
 
       {/* Stats */}
-      {aggregate.loading ? <SkeletonCards count={6} /> : st && (
+      {sectionError(aggregate, "Stats and charts")}
+      {aggregate.loading && !aggregate.data ? <SkeletonCards count={6} /> : st && (
         <div className={sh.statsGrid}>
           <StatCard icon="🔥" value={st.current_streak} label="Current Streak" accent="sage" />
           <StatCard icon="🏆" value={st.longest_streak} label="Longest Streak" accent="amber" />
@@ -145,16 +157,15 @@ export default function MyDashboardPage() {
       )}
 
       {/* Heatmap full width */}
-      {heatmap.error ? (
-        <ErrorState message="Activity could not be loaded." onRetry={heatmap.refetch} />
-      ) : (
+      {sectionError(heatmap, "Activity")}
+      {(!heatmap.error || heatmap.data) && (
         <Heatmap
           data={heatmap.data?.dates || {}}
           restDates={heatmap.data?.rest_dates}
           activeDays={heatmap.data?.active_days || 0}
           currentStreak={heatmap.data?.current_streak || 0}
           maxStreak={heatmap.data?.max_streak || 0}
-          loading={heatmap.loading}
+          loading={heatmap.loading && !heatmap.data}
         />
       )}
 
@@ -168,7 +179,7 @@ export default function MyDashboardPage() {
           <GlassCard padded glow fill style={{ position: "relative" }}>
             <div className={sh.title}>📚 Your Topic Distribution</div>
             <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center", paddingRight: "16px" }}>
-              {aggregate.loading ? <SkeletonCard /> : topicPieData.length > 0 ? (
+              {aggregate.error && !aggregate.data ? <p>Chart unavailable. Retry in the stats section above.</p> : aggregate.loading && !aggregate.data ? <SkeletonCard /> : topicPieData.length > 0 ? (
                 <>
                   <ResponsiveContainer width="100%" height={280}>
                   <PieChart>
@@ -209,7 +220,7 @@ export default function MyDashboardPage() {
           <GlassCard padded glow fill>
             <div className={sh.title}>🎯 Difficulty</div>
             <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center" }}>
-              {aggregate.loading ? <SkeletonRows count={4} /> : d && (d.easy > 0 || d.medium > 0 || d.hard > 0 || (d.expert || 0) > 0) ? (
+              {aggregate.error && !aggregate.data ? <p>Chart unavailable. Retry in the stats section above.</p> : aggregate.loading && !aggregate.data ? <SkeletonRows count={4} /> : d && (d.easy > 0 || d.medium > 0 || d.hard > 0 || (d.expert || 0) > 0) ? (
                 <DifficultyBars d={d} />
               ) : (
                 <EmptyState icon="🎯" title="No difficulty data" message="Log questions with difficulty to see your distribution." />
@@ -225,7 +236,7 @@ export default function MyDashboardPage() {
           <GlassCard padded glow fill>
             <div className={sh.title}>📊 Topic Frequency</div>
             <div style={{ marginTop: "24px" }}>
-              {aggregate.loading ? <SkeletonCard /> : t && t.frequency.length > 0 ? (
+              {aggregate.error && !aggregate.data ? <p>Chart unavailable. Retry in the stats section above.</p> : aggregate.loading && !aggregate.data ? <SkeletonCard /> : t && t.frequency.length > 0 ? (
                 <ResponsiveContainer width="100%" height={Math.max(200, t.frequency.slice(0, 8).length * 34)}>
                   <BarChart data={t.frequency.slice(0, 8)} layout="vertical">
                     <CartesianGrid {...gridProps} />
@@ -246,7 +257,10 @@ export default function MyDashboardPage() {
           </GlassCard>
         </div>
         <div className={s.colActivity}>
-          <RecentActivity logs={activity.data?.recent_logs} loading={activity.loading} />
+          {sectionError(activity, "Recent activity")}
+          {(!activity.error || activity.data) && (
+            <RecentActivity logs={activity.data?.recent_logs} loading={activity.loading && !activity.data} />
+          )}
         </div>
       </div>
 
@@ -254,7 +268,8 @@ export default function MyDashboardPage() {
       <div className={sh.chartContainer}>
         <GlassCard padded glow>
           <div className={sh.title}>📊 Your Weekly Summary History</div>
-          {sums.loading ? <SkeletonRows count={5} /> : sums.data && sums.data.summaries.length > 0 ? (
+          {sectionError(sums, "Weekly summaries")}
+          {sums.error && !sums.data ? null : sums.loading && !sums.data ? <SkeletonRows count={5} /> : sums.data && sums.data.summaries.length > 0 ? (
             <div className={sh.tableWrap}>
               <table className={sh.table} aria-label="Weekly activity summary">
                 <thead>
@@ -288,6 +303,7 @@ export default function MyDashboardPage() {
 
       {/* Settings Row */}
       <div className={s.bentoLower}>
+        {sectionError(remind, "Reminder settings")}
         {remind.data && (
           <div className={s.colFreq}>
             <GlassCard padded glow fill>
