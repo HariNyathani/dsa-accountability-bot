@@ -400,16 +400,15 @@ async def _resolve_owned_progress(user_id: str, current_user, *, repair: bool) -
 async def get_dashboard_aggregate(user_id: str, resolved: dict = Depends(owned_progress)):
     uid_int = resolved["user_id"]
 
-    logs = await database.get_progress_logs(uid_int)
+    logs = await database.get_dashboard_entries(uid_int)
     
-    all_topics = []
+    topic_counts = Counter()
     diff_counts = {"Easy": 0, "Medium": 0, "Hard": 0, "Expert": 0, "Unknown": 0}
     
     from utils.topic_extractor import normalize_topic, STRICT_CANONICAL_TOPICS
     from handlers.summary_handler import _get_entry_difficulty, _get_entry_topics
 
-    def _map_only(tags_list):
-        return [normalize_topic(t) for t in tags_list if t.strip()]
+    canonical_set = set(STRICT_CANONICAL_TOPICS)
 
     def _normalize_and_dedup(tags_list):
         seen = set()
@@ -423,9 +422,6 @@ async def get_dashboard_aggregate(user_id: str, resolved: dict = Depends(owned_p
         return normalized
 
     for log in logs:
-        if log.get("message_type") in ("plan", "rest"):
-            continue
-            
         topics_added = False
         pf_raw = log.get("parsed_fields")
         if pf_raw:
@@ -451,7 +447,9 @@ async def get_dashboard_aggregate(user_id: str, resolved: dict = Depends(owned_p
                     if entry_topics:
                         extracted_tags = [t.strip() for t in entry_topics.split(",") if t.strip()]
                         normalized_tags = _normalize_and_dedup(extracted_tags)
-                        all_topics.extend(normalized_tags * q_count)
+                        for tag in normalized_tags:
+                            if tag in canonical_set and q_count > 0:
+                                topic_counts[tag] += q_count
                         topics_added = True
             except:
                 pass
@@ -460,18 +458,16 @@ async def get_dashboard_aggregate(user_id: str, resolved: dict = Depends(owned_p
             topics_raw = log.get("topics", "")
             if topics_raw:
                 raw_topics = [t.strip() for t in topics_raw.split(",") if t.strip()]
-                all_topics.extend(_map_only(raw_topics))
+                topic_counts.update(tag for tag in map(normalize_topic, raw_topics)
+                                    if tag in canonical_set)
                 diff_counts["Unknown"] += len(raw_topics)
 
     # Compile topics
-    canonical_set = set(STRICT_CANONICAL_TOPICS)
-    filtered_topics = [t for t in all_topics if t in canonical_set]
-    topic_counts = Counter(filtered_topics)
     freq = [TopicFrequency(topic=t, count=c) for t, c in topic_counts.most_common()]
     
     user_topics = UserTopics(
         user_id=user_id,
-        total_mentions=len(filtered_topics),
+        total_mentions=sum(topic_counts.values()),
         unique_topics=len(topic_counts),
         frequency=freq,
     )

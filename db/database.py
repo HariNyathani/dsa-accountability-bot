@@ -571,6 +571,19 @@ async def get_daily_question_count(user_id: int, log_date: str) -> int:
     return await _run_sync(_sync)
 
 
+async def get_dashboard_entries(user_id: int) -> list[dict]:
+    """Read only chart inputs, retaining native JSON and chronological tie order."""
+    def read():
+        with db_manager.get_connection() as conn, conn.cursor() as cur:
+            cur.execute("""
+                SELECT topics, parsed_fields FROM progress_logs
+                WHERE user_id = %s AND (message_type IS NULL OR message_type NOT IN ('plan','rest'))
+                ORDER BY posted_at ASC
+            """, (user_id,))
+            return [{"topics": topics, "parsed_fields": fields} for topics, fields in cur]
+    return await _run_sync(read)
+
+
 async def get_progress_logs(user_id: int, start_date: str = "", end_date: str = ""):
     def _sync():
         with db_manager.get_connection() as conn:
