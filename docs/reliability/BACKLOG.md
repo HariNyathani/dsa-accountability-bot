@@ -19,7 +19,7 @@ Baseline from the verified 67b20e4 web build, one synthetic signed-in Chrome nav
 | B2 | H3 Review rescheduling and history commit independently | confirmed bug | H | H | H | Fail the history insert and verify the schedule and count roll back. A repeated submission must count once. |
 | B3 | H2 API daemon thread can exit unnoticed by launcher | confirmed bug | H | H | M | **Implemented locally** on codex/api-supervision. See B3 verification below. |
 | B4 | H5 Missing settings and fresh schema default to enrolled | confirmed bug | H | H | M | **Implemented locally** on codex/revision-opt-in. See B4 verification below. |
-| B5 | D3 Undo can count a review as a solve | confirmed bug | M | H | M | Undo the only original solve on a review day. Verify the posting flag and streak. |
+| B5 | D3 Undo can count a review as a solve | confirmed bug | M | H | M | **Implemented locally** on codex/undo-review-streak. See B5 verification below. |
 | B6 | H4 Seven public routes register before cache wrapping | confirmed bug | M | H | M | Count DB calls through routed requests, test separation by query and expiration. Keep private data uncached. |
 | B7 | D2 Weekly report GET persists streak recalculation | confirmed bug | M | H | M | Run reports with a read-only connection and compare results. |
 | B8 | D1 Effective query and lock deadlines unknown | needs verification | H | M | M | Inspect provider limits with approval. Rehearse slow queries and locks in isolation. |
@@ -72,3 +72,11 @@ The daily job selects only active, enrolled users with due items. It checks agai
 **Schema decision.** No new migration is required for these application paths. Fresh installation SQL cannot change an existing column default. Historical migration 006 used a true default. If an installation still has that default, an external writer omitting the column can still enroll users. For such installations only, separately approve a forward change setting the column default to false, with no row updates. The earlier production default change is recorded above and was not reverified. Do not rerun 006 or reset existing choices.
 
 Local evidence from tests/test_srs_opt_in.py and the full backend run on disposable PostgreSQL with fake Discord delivery. All 151 tests passed in 20.17 seconds, including eight B4 cases, with three deprecation warnings. Coverage includes fresh and legacy defaults, missing and null settings, enrollment changes, preserved history, queued withdrawal, account deactivation, failed consent reads, prompt timeout and independent reminder delivery. No live Discord or production checks.
+
+## B5 · Undo and daily posting eligibility, local only
+
+Undo checks the removed entry's log date. Reviews and plans alone cannot keep that date posted. Remaining original progress and rest days retain credit. The latest timestamp still determines which entry is removed, with the larger log ID breaking ties. Deletion, daily flag adjustment and streak recalculation share the existing per-user submission lock and transaction. No revision schedule, reminder flag or unrelated date is rewritten.
+
+Before the fix, four of eight initial checks failed on disposable PostgreSQL. Admin HTTP undo left a review-only day posted. Discord undo left a backdated streak intact for reviews alone or reviews plus plans. Injecting a streak failure left committed changes. The regression suite also checks remaining solves, ordinary progress, rest days, plan-only dates, empty history and undoing a plan or review after an original solve.
+
+All 161 backend tests passed in 20.91 seconds with three deprecation warnings, including all ten tests in tests/test_undo_posting.py. The HTTP tests use local ASGI and Discord uses a simulated message. No production checks or retrospective repair of earlier incorrect flags were performed.

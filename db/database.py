@@ -733,27 +733,34 @@ async def delete_user_progress(user_id: int):
 
 
 async def undo_last_entry(user_id: int) -> bool:
-    def _sync():
-        with db_manager.get_connection() as conn:
-            with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
-                cur.execute("SELECT id, log_date FROM progress_logs WHERE user_id = %s ORDER BY posted_at DESC LIMIT 1", (user_id,))
-                row = cur.fetchone()
-                if row:
-                    log_id = row["id"]
-                    log_date = row["log_date"]
-                    cur.execute("DELETE FROM progress_logs WHERE id = %s", (log_id,))
-                    
-                    cur.execute("SELECT id FROM progress_logs WHERE user_id = %s AND log_date = %s AND message_type != 'plan' LIMIT 1", (user_id, log_date))
-                    if not cur.fetchone():
-                        cur.execute("UPDATE daily_status SET posted_flag = 0 WHERE user_id = %s AND date = %s", (user_id, log_date))
-                    return True
+    from utils.streak_utils import recalculate_streak
+
+    async def undo():
+        with db_manager.get_connection() as conn, conn.cursor() as cur:
+            cur.execute("""
+                SELECT id, log_date FROM progress_logs
+                WHERE user_id = %s ORDER BY posted_at DESC, id DESC LIMIT 1
+            """, (user_id,))
+            row = cur.fetchone()
+            if not row:
                 return False
-    log_deleted = await _run_sync(_sync)
-    if log_deleted:
-        from utils.streak_utils import recalculate_streak
+            log_id, log_date = row
+            cur.execute("DELETE FROM progress_logs WHERE id = %s", (log_id,))
+            # Match progress saves: rest days count, plans and reviews do not.
+            cur.execute("""
+                UPDATE daily_status SET posted_flag = 0
+                WHERE user_id = %s AND date = %s
+                  AND NOT EXISTS (
+                      SELECT 1 FROM progress_logs
+                      WHERE user_id = daily_status.user_id AND log_date = daily_status.date
+                        AND message_type != 'plan' AND is_review IS NOT TRUE
+                  )
+            """, (user_id, log_date))
+
         await recalculate_streak(user_id)
         return True
-    return False
+
+    return await run_submission(user_id, undo)
 
 
 # ── Daily status helpers ─────────────────────────────────────────────────────
