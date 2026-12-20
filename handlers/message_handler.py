@@ -74,17 +74,13 @@ async def handle_message(message: discord.Message, bot: discord.Client):
 
     logger.info(f"[GATE:PASS] user={message.author.id} — routing to progress_service")
 
-
-
-    # Ensure user has a consistent users table entry (safety net)
-    await database.ensure_user(message.author.id, str(message.author))
-
     from services.progress_service import process_progress_submission
     result = await process_progress_submission(
         user_id=message.author.id,
         content=content,
         source="discord",
-        channel_id=message.channel.id
+        channel_id=message.channel.id,
+        discord_username=str(message.author),
     )
 
     if result.get("status") == "skipped":

@@ -208,89 +208,13 @@ async def log_platform_problem(
                 detail=f"Could not find a {platform.title()} problem matching '{identifier}'. Try a valid problem ID, URL, or title.",
             )
 
-        # ── Step 2: Attempt the standard pipeline first (works for LC) ─
-        content = f"!log {identifier}"
-
+        # All platforms use the same locked daily limit and streak rules.
         result = await process_progress_submission(
-            user_id=user_id,
-            content=content,
-            source="web",
-            confidence=request.confidence,
-            is_review=request.is_review,
+            user_id=user_id, content=f"!log {identifier}", source="web",
+            confidence=request.confidence, is_review=bool(request.is_review),
+            resolved_problem=match,
         )
-
-        # ── Step 3: Direct insertion for non-LC platforms ─────────────
-        # The NLP pipeline in progress_service is LeetCode-aware only.
-        # For Codeforces, we bypass it and insert directly using the
-        # resolved data from the Strategy-pattern resolver.
-        if result.get("status") in ("skipped", "error") and platform != "leetcode":
-            from db import database
-            from utils.time_utils import today_str, now_iso
-            from utils.streak_utils import on_post
-            import json
-
-            user = await database.get_user(user_id)
-            user_tz = user.get("timezone", "") if user else ""
-            today = today_str(user_tz)
-            now = now_iso(user_tz)
-
-            parsed_fields_dict = {
-                "intent_type": "done",
-                "target_date": today,
-                "source": "web",
-                "platform": platform,
-                "log": [{
-                    "canonical_topic": match.title,
-                    "normalized_topic": match.title,
-                    "question_count": 1,
-                    # Unified keys — used by analytics aggregation
-                    "difficulty": match.difficulty_norm,
-                    "topics": match.topics_str,
-                    # Platform-specific keys — kept for provenance/debugging
-                    f"{platform}_title": match.title,
-                    f"{platform}_topics": match.topics_str,
-                    f"{platform}_difficulty": match.difficulty_norm,
-                    f"{platform}_difficulty_raw": match.difficulty_raw,
-                }],
-            }
-
-            # Preserve raw CF rating in parsed_fields
-            if match.extra.get("cf_rating") is not None:
-                parsed_fields_dict["log"][0]["cf_rating"] = match.extra["cf_rating"]
-
-            # Rate limit check
-            current_sum = await database.get_daily_question_count(user_id, today)
-            if (current_sum + 1) > 200:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Daily limit reached (200/day). Quality over quantity, legend! See you tomorrow.",
-                )
-
-            await database.save_progress_log(
-                user_id=user_id,
-                channel_id=0,
-                message_content=content,
-                topics=match.title,
-                posted_at=now,
-                log_date=today,
-                message_type="done",
-                parsed_fields=json.dumps(parsed_fields_dict),
-                platform=platform,
-            )
-
-            await database.mark_posted(user_id, today)
-            streak = await on_post(user_id, today)
-
-            result = {
-                "status": "success",
-                "feedback_message": (
-                    f"✅ Logged 1 question: {match.title} [{match.difficulty_norm}]"
-                    + (f" (Auto-tagged: {match.topics_str})" if match.topics_str else "")
-                ),
-                "streak": streak,
-            }
-
-        elif result.get("status") == "error":
+        if result.get("status") == "error":
             raise HTTPException(
                 status_code=400,
                 detail=result.get("feedback_message", "Failed to log platform problem."),
@@ -464,15 +388,6 @@ async def submit_revision_review(
         next_review_at_dt = datetime.now(timezone.utc) + timedelta(days=interval_days)
         next_review_at_iso = next_review_at_dt.isoformat()
 
-        # ── Step 3: Upsert revision_bank ─────────────────────────────
-        await database.upsert_revision_bank(
-            user_id=user_id,
-            problem_id=request.problem_id,
-            confidence=request.confidence,
-            next_review_at=next_review_at_iso,
-        )
-
-        # ── Step 4: Log a progress_log row with is_review=True ───────
         # We build a minimal parsed_fields payload and write directly to
         # save_progress_log so we don't trigger streak/daily_status side-effects.
         user = await database.get_user(user_id)
@@ -495,18 +410,29 @@ async def submit_revision_review(
             }],
         }
 
-        await database.save_progress_log(
-            user_id=user_id,
-            channel_id=0,
-            message_content=f"[SRS Review] #{request.problem_id} confidence={request.confidence}",
-            topics=match.title,
-            posted_at=now,
-            log_date=today,
-            message_type="done",
-            parsed_fields=json.dumps(parsed_fields),
-            platform="leetcode",
-            is_review=True,
-        )
+        async def persist():
+            await _require_srs_enrolled(user_id)
+            await database.upsert_revision_bank(
+                user_id=user_id,
+                problem_id=request.problem_id,
+                confidence=request.confidence,
+                next_review_at=next_review_at_iso,
+            )
+
+            await database.save_progress_log(
+                user_id=user_id,
+                channel_id=0,
+                message_content=f"[SRS Review] #{request.problem_id} confidence={request.confidence}",
+                topics=match.title,
+                posted_at=now,
+                log_date=today,
+                message_type="done",
+                parsed_fields=json.dumps(parsed_fields),
+                platform="leetcode",
+                is_review=True,
+            )
+
+        await database.run_submission(user_id, persist)
 
         logger.info(
             f"[SRS] Review submitted: user={user_id}, "

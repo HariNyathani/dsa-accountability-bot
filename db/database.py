@@ -41,6 +41,7 @@ class DatabaseManager:
         self.dsn = dsn
         self.pool = None
         self._pool_lock = threading.Lock()
+        self._submission = threading.local()
 
     def init_pool(self) -> None:
         """Eagerly create the connection pool. Called from app startup."""
@@ -65,6 +66,11 @@ class DatabaseManager:
 
     @contextmanager
     def get_connection(self):
+        active = getattr(self._submission, "connection", None)
+        if active is not None:
+            # Only the outer submission owns commit, rollback and lease return.
+            yield active
+            return
         if self.pool is None:
             self.init_pool()
         pool = self.pool
@@ -111,7 +117,31 @@ class DatabaseManager:
 
 db_manager = DatabaseManager(DATABASE_URL)
 
+async def run_submission(user_id, operation):
+    """Run sequential DB helpers on one worker and one transaction.
+
+    Resolve external inputs first. Never spawn tasks or do network IO in
+    operation. Keeping the entire unit on one worker avoids starving the
+    executor with lock waiters while the lock holder needs another worker.
+    """
+    def execute():
+        with db_manager.get_connection() as conn:
+            with conn.cursor() as cur:
+                # Transaction-scoped, including first submissions without a
+                # users row. READ COMMITTED sees the prior writer after waiting.
+                cur.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (user_id,))
+            db_manager._submission.connection = conn
+            try:
+                return asyncio.run(operation())
+            finally:
+                del db_manager._submission.connection
+
+    return await asyncio.to_thread(execute)
+
+
 async def _run_sync(func, *args, **kwargs):
+    if getattr(db_manager._submission, "connection", None) is not None:
+        return func(*args, **kwargs)
     return await asyncio.to_thread(func, *args, **kwargs)
 
 # ── Schema ───────────────────────────────────────────────────────────────────

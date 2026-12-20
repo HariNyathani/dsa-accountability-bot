@@ -4,7 +4,7 @@ from api.schemas.common import APIResponse
 
 class ProgressTopicLog(BaseModel):
     canonical_topic: str
-    question_count: int
+    question_count: int = Field(ge=1, le=25)
     difficulty: Optional[str] = None
 
 class LogProgressRequest(BaseModel):

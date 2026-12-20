@@ -227,6 +227,8 @@ async def process_progress_submission(
     acting_user_id: int = None,
     confidence: int | None = None,
     is_review: bool = False,
+    resolved_problem=None,
+    discord_username: str = "",
 ) -> dict:
     """
     Canonical backend progress-recording service.
@@ -265,11 +267,6 @@ async def process_progress_submission(
     else:
         today = actual_today
 
-    # Ensure user exists only after the explicit date has passed validation.
-    if not user:
-        await database.ensure_user(user_id)
-        user = await database.get_user(user_id)
-        user_tz = user.get("timezone", "") if user else user_tz
     now = now_iso(user_tz)
 
     # Removed anti-duplicate check to allow independent logs of the same topic
@@ -293,19 +290,6 @@ async def process_progress_submission(
     content_lower = content.lower()
     
     if msg_type == "rest":
-        if await database.has_rest_today(user_id, today):
-            return {
-                "status": "error",
-                "feedback_message": "❌ You've already used a Rest Day for today! One is enough—go relax or solve a quick problem. 🛌"
-            }
-            
-        current_month = today[:7]
-        rest_count = await database.get_monthly_rest_count(user_id, current_month)
-        if rest_count >= 4:
-            return {
-                "status": "error",
-                "feedback_message": "❌ You've used all 4 Rest Days for this month. Even a 5-minute Arrays session counts! Push through. ⚔️"
-            }
         parsed_fields_dict["log"].append({
             "canonical_topic": "Rest",
             "normalized_topic": "Rest",
@@ -321,7 +305,10 @@ async def process_progress_submission(
     if msg_type != "rest" and (is_log_command or url_match):
         logger.info(f"[GATE:URL_OR_LOG] user={user_id} is_log={is_log_command} has_url={bool(url_match)}")
 
-        if url_match:
+        if resolved_problem is not None:
+            targets = [content[5:].strip()]
+            is_bare_ids = False
+        elif url_match:
             # Single URL — resolve as before
             targets = [url_match.group(0)]
             is_bare_ids = False
@@ -344,7 +331,7 @@ async def process_progress_submission(
         first_error: str | None = None
         for target in targets:
             original_display = target
-            resolved = await resolve_problem(target)
+            resolved = resolved_problem or await resolve_problem(target)
 
             if not resolved:
                 if is_log_command and not is_bare_ids:
@@ -371,7 +358,16 @@ async def process_progress_submission(
             match_dict["question_count"] = 1
             leetcode_matches.append(match_dict)
 
-            parsed_fields_dict["log"].append(_resolved_to_log_entry(resolved))
+            entry = _resolved_to_log_entry(resolved)
+            if resolved_problem is not None and resolved.platform != "leetcode":
+                entry.update(difficulty=resolved.difficulty_norm, topics=resolved.topics_str)
+                entry[f"{resolved.platform}_title"] = resolved.title
+                entry[f"{resolved.platform}_topics"] = resolved.topics_str
+                entry[f"{resolved.platform}_difficulty"] = resolved.difficulty_norm
+                entry[f"{resolved.platform}_difficulty_raw"] = resolved.difficulty_raw
+                if resolved.extra.get("cf_rating") is not None:
+                    entry["cf_rating"] = resolved.extra["cf_rating"]
+            parsed_fields_dict["log"].append(entry)
             topics.append(resolved.title)
 
         # If every ID in a batch failed, surface an error
@@ -655,118 +651,112 @@ async def process_progress_submission(
             "feedback_message": "❌ Limit exceeded. You can only log up to 25 questions per command to keep data realistic."
         }
         
-    if new_quantity > 0:
-        current_sum = await database.get_daily_question_count(user_id, today)
-        if (current_sum + new_quantity) > 25:
-            return {
-                "status": "error",
-                "feedback_message": "❌ Daily limit reached (25/day). Quality over quantity, legend! See you tomorrow."
-            }
+    async def persist():
+        if msg_type == "rest":
+            if await database.has_rest_today(user_id, today):
+                return {
+                    "status": "error",
+                    "feedback_message": "❌ You've already used a Rest Day for today! One is enough—go relax or solve a quick problem. 🛌"
+                }
 
-    # Save progress log
-    log_platform = parsed_fields_dict.get("platform", "leetcode")
-    await database.save_progress_log(
-        user_id=user_id,
-        channel_id=channel_id,
-        message_content=content,
-        topics=topics_str,
-        posted_at=now,
-        log_date=today,
-        message_type=msg_type,
-        parsed_fields=parsed_fields_json,
-        platform=log_platform,
-        is_review=is_review,
-    )
+            current_month = today[:7]
+            rest_count = await database.get_monthly_rest_count(user_id, current_month)
+            if rest_count >= 4:
+                return {
+                    "status": "error",
+                    "feedback_message": "❌ You've used all 4 Rest Days for this month. Even a 5-minute Arrays session counts! Push through. ⚔️"
+                }
+        if new_quantity > 0:
+            current_sum = await database.get_daily_question_count(user_id, today)
+            if (current_sum + new_quantity) > 25:
+                return {
+                    "status": "error",
+                    "feedback_message": "❌ Daily limit reached (25/day). Quality over quantity, legend! See you tomorrow."
+                }
 
-    # ── Streak & daily_status: ONLY update for first-time solves ──────
-    # Review sessions must NOT count toward the daily posting streak —
-    # only original problem solves should advance the streak counter.
-    if not is_review:
-        await database.mark_posted(user_id, today)
-        # When backdating (override_date provided and ≠ today's actual date),
-        # the incremental on_post logic can't correctly chain historical dates.
-        # Fall back to a full recalculation from all daily_status rows.
-        actual_today = today_str(user_tz)
-        if override_date and override_date != actual_today:
-            streak = await recalculate_streak(user_id)
+        if not user or discord_username:
+            await database.ensure_user(user_id, discord_username)
+
+        # Save progress log
+        log_platform = parsed_fields_dict.get("platform", "leetcode")
+        await database.save_progress_log(
+            user_id=user_id,
+            channel_id=channel_id,
+            message_content=content,
+            topics=topics_str,
+            posted_at=now,
+            log_date=today,
+            message_type=msg_type,
+            parsed_fields=parsed_fields_json,
+            platform=log_platform,
+            is_review=is_review,
+        )
+
+        # ── Streak & daily_status: ONLY update for first-time solves ──────
+        # Review sessions must NOT count toward the daily posting streak —
+        # only original problem solves should advance the streak counter.
+        if not is_review:
+            await database.mark_posted(user_id, today)
+            # When backdating (override_date provided and ≠ today's actual date),
+            # the incremental on_post logic can't correctly chain historical dates.
+            # Fall back to a full recalculation from all daily_status rows.
+            actual_today = today_str(user_tz)
+            if override_date and override_date != actual_today:
+                streak = await recalculate_streak(user_id)
+            else:
+                streak = await on_post(user_id, today)
         else:
-            streak = await on_post(user_id, today)
-    else:
-        # For review sessions, return the current streak without modifying it
-        streak = await database.get_streak(user_id)
+            # For review sessions, return the current streak without modifying it
+            streak = await database.get_streak(user_id)
 
-    logger.info(
-        f"Progress logged: user={user_id}, source={source}, type={msg_type}, "
-        f"topics={topics_str}, streak={streak.get('current_streak', 0)}, "
-        f"is_review={is_review}"
-    )
+        # ── Revision Bank UPSERT (SRS scheduling) ─────────────────────────
+        # Triggered when:
+        #   - platform is 'leetcode' (revision_bank references leetcode_problems)
+        #   - a valid confidence score (1-5) was provided
+        #   - the log contains at least one resolved LeetCode problem with a question_id
+        if log_platform == "leetcode" and confidence is not None and 1 <= confidence <= 5:
+            from datetime import datetime, timezone, timedelta
+            interval_days = CONFIDENCE_INTERVAL_DAYS[confidence]
+            next_review_at = (
+                datetime.now(timezone.utc) + timedelta(days=interval_days)
+            ).isoformat()
 
-    # ── Revision Bank UPSERT (SRS scheduling) ─────────────────────────
-    # Triggered when:
-    #   - platform is 'leetcode' (revision_bank references leetcode_problems)
-    #   - a valid confidence score (1-5) was provided
-    #   - the log contains at least one resolved LeetCode problem with a question_id
-    if log_platform == "leetcode" and confidence is not None and 1 <= confidence <= 5:
-        from datetime import datetime, timezone, timedelta
-        interval_days = CONFIDENCE_INTERVAL_DAYS[confidence]
-        next_review_at = (
-            datetime.now(timezone.utc) + timedelta(days=interval_days)
-        ).isoformat()
+            problem_id = None
+            for match in leetcode_matches:
+                qid = match.get("question_id") or match.get("problem_id")
+                if qid and str(qid).isdigit():
+                    problem_id = int(qid)
+                    break
 
-        # Find the resolved LeetCode question_id from leetcode_matches or parsed_fields
-        problem_id: int | None = None
-        for entry in parsed_fields_dict.get("log", []):
-            # The resolver stores the numeric question_id in the platform log entry;
-            # we dig it out from leetcode_matches which carries the resolved object.
-            pass
+            if problem_id and await database.is_srs_enrolled(user_id):
+                await database.upsert_revision_bank(
+                    user_id=user_id, problem_id=problem_id, confidence=confidence,
+                    next_review_at=next_review_at,
+                )
 
-        # Fall back: look in leetcode_matches for a numeric problem_id
-        # (populated via resolve_problem which returns question_id as problem_id attr)
-        for match in leetcode_matches:
-            qid = match.get("question_id") or match.get("problem_id")
-            if qid and str(qid).isdigit():
-                problem_id = int(qid)
-                break
-
-        if problem_id:
-            try:
-                # Guard: skip SRS upsert entirely if the user has unenrolled.
-                if not await database.is_srs_enrolled(user_id):
-                    logger.info(f"[SRS] user={user_id} not enrolled — skipping revision_bank upsert")
-                else:
-                    await database.upsert_revision_bank(
-                        user_id=user_id,
-                        problem_id=problem_id,
-                        confidence=confidence,
-                        next_review_at=next_review_at,
-                    )
-                    logger.info(
-                        f"[SRS] Upserted revision_bank: user={user_id}, "
-                        f"problem_id={problem_id}, confidence={confidence}, "
-                        f"next_review_at={next_review_at}"
-                    )
-            except Exception as srs_err:
-                # Non-fatal: SRS failure must not break the main log flow
-                logger.warning(f"[SRS] upsert_revision_bank failed: {srs_err}")
-
-    # Build feedback message
-    if msg_type == "rest":
-        current_month = today[:7]
-        rest_count = await database.get_monthly_rest_count(user_id, current_month)
-        feedback_message = f"🛌 **Rest Day Logged.** (Used {rest_count}/4 this month). Your {streak.get('current_streak', 0)} day streak is preserved. Recharging is part of the grind-see you tomorrow! 🌙"
-    else:
-        feedback_message = _build_feedback(topics, leetcode_matches, msg_type)
+        # Build feedback message
+        if msg_type == "rest":
+            current_month = today[:7]
+            rest_count = await database.get_monthly_rest_count(user_id, current_month)
+            feedback_message = f"🛌 **Rest Day Logged.** (Used {rest_count}/4 this month). Your {streak.get('current_streak', 0)} day streak is preserved. Recharging is part of the grind-see you tomorrow! 🌙"
+        else:
+            feedback_message = _build_feedback(topics, leetcode_matches, msg_type)
 
 
-    return {
-        "status": "success",
-        "msg_type": msg_type,
-        "topics": topics,
-        "parsed_fields": parsed_fields_dict,
-        "streak": streak,
-        "leetcode_matches": leetcode_matches,
-        "feedback_message": feedback_message,
-    }
+        return {
+            "status": "success",
+            "msg_type": msg_type,
+            "topics": topics,
+            "parsed_fields": parsed_fields_dict,
+            "streak": streak,
+            "leetcode_matches": leetcode_matches,
+            "feedback_message": feedback_message,
+        }
+
+    result = await database.run_submission(user_id, persist)
+    if result["status"] == "success":
+        logger.info("Progress committed: user=%s source=%s type=%s", user_id, source, msg_type)
+    return result
 
 
 async def process_plan_submission(
@@ -829,11 +819,6 @@ async def process_plan_submission(
             "feedback_message": "❌ A plan can include at most 25 questions.",
         }
 
-    if not user:
-        await database.ensure_user(user_id)
-        user = await database.get_user(user_id)
-        user_tz = user.get("timezone", "") if user else user_tz
-
     parsed_fields = {
         "intent_type": "plan",
         "target_date": planned_date,
@@ -848,19 +833,24 @@ async def process_plan_submission(
     if note:
         message_content += f"\n{note}"
 
-    await database.save_progress_log(
-        user_id=user_id,
-        channel_id=0,
-        message_content=message_content,
-        topics=topics_str,
-        posted_at=now_iso(user_tz),
-        log_date=planned_date,
-        message_type="plan",
-        parsed_fields=json.dumps(parsed_fields),
-        platform="leetcode",
-        is_review=False,
-    )
-    streak = await database.get_streak(user_id)
+    async def persist():
+        if not user:
+            await database.ensure_user(user_id)
+        await database.save_progress_log(
+            user_id=user_id,
+            channel_id=0,
+            message_content=message_content,
+            topics=topics_str,
+            posted_at=now_iso(user_tz),
+            log_date=planned_date,
+            message_type="plan",
+            parsed_fields=json.dumps(parsed_fields),
+            platform="leetcode",
+            is_review=False,
+        )
+        return await database.get_streak(user_id)
+
+    streak = await database.run_submission(user_id, persist)
     return {
         "status": "success",
         "msg_type": "plan",
