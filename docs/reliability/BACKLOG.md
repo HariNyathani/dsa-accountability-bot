@@ -17,7 +17,7 @@ Baseline from the verified 67b20e4 web build, one synthetic signed-in Chrome nav
 |---|---|---|---|---|---|---|
 | B1 | H1 Progress saves commit in pieces and race daily limits | confirmed bug | H | H | H | Atomically save log, daily status and streak. Test interruption after insert, duplicate submission and concurrent limits. |
 | B2 | H3 Review rescheduling and history commit independently | confirmed bug | H | H | H | Fail the history insert and verify the schedule and count roll back. A repeated submission must count once. |
-| B3 | H2 API daemon thread can exit unnoticed by launcher | confirmed bug | H | H | M | Supervise API and bot independently. Simulate API startup failure without duplicating bot jobs. |
+| B3 | H2 API daemon thread can exit unnoticed by launcher | confirmed bug | H | H | M | **Implemented locally** on codex/api-supervision. See B3 verification below. |
 | B4 | H5 Missing settings and fresh schema default to enrolled | confirmed bug | H | H | M | Require explicit consent for delivery, missing rows and fresh installs. Preserve deliberate opt-ins. Never repeat the bulk reset. |
 | B5 | D3 Undo can count a review as a solve | confirmed bug | M | H | M | Undo the only original solve on a review day. Verify the posting flag and streak. |
 | B6 | H4 Seven public routes register before cache wrapping | confirmed bug | M | H | M | Count DB calls through routed requests, test separation by query and expiration. Keep private data uncached. |
@@ -46,3 +46,9 @@ Baseline from the verified 67b20e4 web build, one synthetic signed-in Chrome nav
 - dc03439 is the last documented production baseline. Pool recovery, temporary session failure handling and owner-only progress protection are retained. c8fab4e remains the documented fallback.
 - 67b20e4 already packages leaderboard counters, the private-chart explanation, removal of a redundant profile stats call and hover rendering improvements. Package SHA-256 c906616d5c712eb18836e5239dddf98101230b242a54c94233640eb11831a103 matched locally. Public dashboard sections already have retries. Other users’ private charts remain an intentional access boundary.
 - The previous authorized production SRS reset and off default were recorded separately. B4 addresses future provisioning and missing preferences. No live check or settings operation was performed here.
+
+## B3 verification · local only
+
+Combined mode waits up to 60 seconds for Uvicorn lifespan startup and listener binding before starting Discord. Unexpected API or bot termination fails the process so an external supervisor can restart it. SIGINT and SIGTERM request orderly shutdown. Standalone launch paths remain separate.
+
+Seven subprocess checks in tests/test_launcher_supervision.py passed using real loopback Uvicorn, a fixture ASGI lifespan and a simulated Discord client. They cover startup failure, occupied port, both unexpected component returns, SIGINT, SIGTERM and standalone modes. Full local backend suite including these checks passed 131/131 in 17.42 seconds with two deprecation warnings. No production, systemd restart or live Discord check. A running but unresponsive API still requires external health monitoring.

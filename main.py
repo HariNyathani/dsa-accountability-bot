@@ -11,8 +11,10 @@ Discord bot runs on the main asyncio event loop (required by discord.py).
 """
 
 import argparse
+import asyncio
 import logging
 import os
+import signal
 import sys
 import threading
 
@@ -52,17 +54,67 @@ def start_api_server(host: str = "0.0.0.0", port: int = 8000, workers: int = 1) 
         uvicorn.run(app, host=host, port=port, log_level="info", access_log=False)
 
 
-def start_api_thread(host: str = "0.0.0.0", port: int = 8000) -> threading.Thread:
-    """Launch the API server in a daemon thread (non-blocking)."""
-    t = threading.Thread(
-        target=start_api_server,
-        args=(host, port),
-        name="api-server",
-        daemon=True,
-    )
-    t.start()
-    logger.info("API server thread started (port %d).", port)
-    return t
+async def run_combined(host: str, port: int) -> None:
+    """Keep the two event loops independent, but fail the service as a unit."""
+    import uvicorn
+    from api.app import create_app
+    from bot import bot
+    from api.runtime_status import set_bot_ready, set_scheduler_running
+
+    token = config.DISCORD_BOT_TOKEN
+    if not token or token == "your_discord_bot_token_here":
+        raise RuntimeError("DISCORD_BOT_TOKEN not set")
+
+    server = uvicorn.Server(uvicorn.Config(
+        create_app(), host=host, port=port, access_log=False,
+        lifespan="on", timeout_graceful_shutdown=10,
+    ))
+    thread = threading.Thread(target=server.run, name="api-server", daemon=True)
+    stopping = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def request_stop(*_):
+        loop.call_soon_threadsafe(stopping.set)
+
+    previous = {sig: signal.signal(sig, request_stop)
+                for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        thread.start()
+        deadline = loop.time() + 60
+        # Uvicorn sets started only after ASGI startup and socket binding.
+        while not stopping.is_set() and not server.started:
+            if not thread.is_alive() or loop.time() >= deadline:
+                raise RuntimeError("API failed to become ready")
+            await asyncio.sleep(0.1)
+        if stopping.is_set():
+            return
+
+        if not thread.is_alive() or server.should_exit:
+            raise RuntimeError("API failed to become ready")
+        logger.info("API ready, starting Discord bot")
+        async with bot:
+            task = asyncio.create_task(bot.start(token))
+            try:
+                while not stopping.is_set():
+                    if not thread.is_alive():
+                        raise RuntimeError("API exited unexpectedly")
+                    if task.done():
+                        task.result()  # propagate a Discord startup/runtime exception
+                        raise RuntimeError("Discord bot exited unexpectedly")
+                    await asyncio.sleep(0.1)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+    finally:
+        server.should_exit = True
+        set_bot_ready(False)
+        set_scheduler_running(False)
+        if thread.is_alive():
+            await asyncio.to_thread(thread.join, 12)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        if thread.is_alive():
+            logger.error("API shutdown deadline exceeded")
 
 
 # -- Discord Bot --------------------------------------------------------------
@@ -104,9 +156,7 @@ def main() -> None:
     else:
         # Default: both
         configure_bot(True)
-        logger.info("Launching bot + API concurrently.")
-        start_api_thread(args.host, args.port)
-        start_bot()  # blocks here
+        asyncio.run(run_combined(args.host, args.port))
 
 
 if __name__ == "__main__":
