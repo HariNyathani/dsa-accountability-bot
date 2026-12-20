@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse
 
 import config
 from api.middleware.cache import cached_route
-from api.middleware.cache_headers import public_cache
+from api.middleware.cache_headers import PublicCache, public_cache
 from api.middleware.error_handler import NotFoundError
 from api.middleware.auth import get_current_user
 from api.schemas.common import APIResponse, PaginatedResponse, PaginationMeta
@@ -162,17 +162,17 @@ def _verify_owner(user_id: str, current_user):
 
 # ── List Users ───────────────────────────────────────────────────────────────
 
-@cached_route(60)
 @router.get(
     "",
     response_model=PaginatedResponse[UserBase],
     summary="List all active users",
     description="Returns paginated list of registered active users.",
 )
+@cached_route()
 async def list_users(
     page: int = Query(1, ge=1, description="Page number"),
     per_page: int = Query(20, ge=1, le=100, description="Items per page"),
-    _cache: None = Depends(public_cache),
+    _cache: PublicCache | None = Depends(public_cache),
 ):
     users = await database.get_all_active_users()
     total = len(users)

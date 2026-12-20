@@ -1,17 +1,23 @@
-"""
-Reusable FastAPI dependencies for HTTP cache headers.
+"""HTTP cache policy for explicitly public, anonymous GET routes."""
 
-`public_cache` sets ``Cache-Control: public, max-age=60`` on a response and is
-intended for unauthenticated, read-only endpoints (leaderboard, analytics,
-public profile pages, etc.).
-"""
+from dataclasses import dataclass
 
-from fastapi import Response
+from fastapi import Request, Response
+from starlette.datastructures import State
 
 PUBLIC_MAX_AGE = 60
 
 
-def public_cache(response: Response):
-    """Set ``Cache-Control: public, max-age=60`` on the outgoing response."""
+@dataclass(frozen=True)
+class PublicCache:
+    state: State
+    response: Response
+
+
+def public_cache(request: Request, response: Response) -> PublicCache | None:
+    response.headers.add_vary_header("Cookie, Authorization")
+    if "authorization" in request.headers or "dsa_session" in request.cookies:
+        response.headers["Cache-Control"] = "private, no-store"
+        return None
     response.headers["Cache-Control"] = f"public, max-age={PUBLIC_MAX_AGE}"
-    return response
+    return PublicCache(request.app.state, response)

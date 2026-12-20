@@ -13,7 +13,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 
 from api.middleware.cache import cached_route
-from api.middleware.cache_headers import public_cache
+from api.middleware.cache_headers import PublicCache, public_cache
 from api.schemas.analytics import (
     ActivityAnalytics,
     DailyActivity,
@@ -33,7 +33,6 @@ router = APIRouter(prefix="/analytics", tags=["Analytics"])
 
 # ── Platform Overview ────────────────────────────────────────────────────────
 
-@cached_route(60)
 @router.get(
     "/overview",
     response_model=APIResponse[PlatformOverview],
@@ -41,7 +40,8 @@ router = APIRouter(prefix="/analytics", tags=["Analytics"])
     description="Aggregate metrics across all active users: total users, messages, "
                 "average consistency, and the global longest streak.",
 )
-async def platform_overview(_cache: None = Depends(public_cache)):
+@cached_route()
+async def platform_overview(_cache: PublicCache | None = Depends(public_cache)):
     leaderboard_result = await database.get_leaderboard_data()
     total_users = leaderboard_result["total_registered_users"]
     leaderboard = leaderboard_result["rankings"]
@@ -80,7 +80,6 @@ async def platform_overview(_cache: None = Depends(public_cache)):
 
 # ── Topic Analytics ──────────────────────────────────────────────────────────
 
-@cached_route(60)
 @router.get(
     "/topics",
     response_model=APIResponse[TopicAnalytics],
@@ -88,9 +87,10 @@ async def platform_overview(_cache: None = Depends(public_cache)):
     description="Aggregated DSA topic distribution across all users. "
                 "Shows which topics the community studies most.",
 )
+@cached_route()
 async def global_topics(
     limit: int = Query(20, ge=1, le=50, description="Max topics to return"),
-    _cache: None = Depends(public_cache),
+    _cache: PublicCache | None = Depends(public_cache),
 ):
     # Single bulk query — replaces per-user N+1 loop
     logs = await database.get_all_progress_topics()
@@ -113,7 +113,6 @@ async def global_topics(
 
 # ── Activity Trend ───────────────────────────────────────────────────────────
 
-@cached_route(60)
 @router.get(
     "/activity",
     response_model=APIResponse[ActivityAnalytics],
@@ -121,9 +120,10 @@ async def global_topics(
     description="Daily posting activity across all users. "
                 "Use the 'period' query parameter to control the window: 7d, 30d, or all.",
 )
+@cached_route()
 async def activity_trend(
     period: str = Query("30d", description="Time window: '7d', '30d', or 'all'"),
-    _cache: None = Depends(public_cache),
+    _cache: PublicCache | None = Depends(public_cache),
 ):
     today = today_str()
 

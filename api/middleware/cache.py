@@ -1,44 +1,43 @@
-"""
-Per-route TTL cache for read-only FastAPI endpoints.
+"""Bounded, per-application caches for explicitly public FastAPI reads."""
 
-Wraps an async route function with a :class:`cachetools.TTLCache` so identical
-requests within the TTL window are served from memory. The cache key is the
-function name plus the resolved argument tuple (FastAPI passes primitives —
-``int`` / ``str`` / ``Optional[str]`` — so args are naturally hashable).
-
-NOTE: each process / worker maintains its own cache instance. The current
-deployment target is a single-process single-worker FastAPI app, so this is
-acceptable. Once we move to multi-worker (e.g. gunicorn -w N) the cache will
-be N independent snapshots — agents will add a shared cache layer for that.
-"""
-
-import logging
 from functools import wraps
+from time import monotonic
 
 from cachetools import TTLCache
 
-logger = logging.getLogger("dsa_bot.api.cache")
-
-DEFAULT_MAXSIZE = 128
-DEFAULT_TTL = 60
+from api.middleware.cache_headers import PUBLIC_MAX_AGE, PublicCache
 
 
-def cached_route(ttl: int = DEFAULT_TTL, maxsize: int = DEFAULT_MAXSIZE):
-    """Decorator that memoises an async FastAPI route for ``ttl`` seconds."""
+def cached_route(ttl: int = PUBLIC_MAX_AGE, maxsize: int = 128):
+    """Cache only anonymous calls with primitive, resolved query arguments."""
     def decorator(func):
-        cache: TTLCache = TTLCache(maxsize=maxsize, ttl=ttl)
-
         @wraps(func)
         async def wrapper(*args, **kwargs):
-            key = (func.__name__, args, tuple(sorted(kwargs.items())))
-            cached = cache.get(key)
-            if cached is not None:
-                return cached
+            context = kwargs.get("_cache")
+            if not isinstance(context, PublicCache) or args:
+                return await func(*args, **kwargs)
+            key = tuple(sorted((k, v) for k, v in kwargs.items() if k != "_cache"))
+            if any(type(value) not in (str, int) for _, value in key):
+                return await func(*args, **kwargs)
+
+            # Never retain the request, response or credentials in the cache.
+            state = context.state
+            if not hasattr(state, "public_route_caches"):
+                state.public_route_caches = {}
+            caches = state.public_route_caches
+            if func not in caches:
+                caches[func] = TTLCache(maxsize=maxsize, ttl=ttl, timer=monotonic)
+            cache = caches[func]
+            hit = cache.get(key)
+            if hit is not None:
+                created, result = hit
+                # Downstream caches must not restart the freshness window.
+                context.response.headers["Age"] = str(int(monotonic() - created))
+                return result
+
             result = await func(*args, **kwargs)
-            cache[key] = result
+            cache[key] = (monotonic(), result)
             return result
 
-        wrapper.__cache__ = cache  # type: ignore[attr-defined]
         return wrapper
-
     return decorator

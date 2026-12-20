@@ -20,7 +20,7 @@ Baseline from the verified 67b20e4 web build, one synthetic signed-in Chrome nav
 | B3 | H2 API daemon thread can exit unnoticed by launcher | confirmed bug | H | H | M | **Implemented locally** on codex/api-supervision. See B3 verification below. |
 | B4 | H5 Missing settings and fresh schema default to enrolled | confirmed bug | H | H | M | **Implemented locally** on codex/revision-opt-in. See B4 verification below. |
 | B5 | D3 Undo can count a review as a solve | confirmed bug | M | H | M | **Implemented locally** on codex/undo-review-streak. See B5 verification below. |
-| B6 | H4 Seven public routes register before cache wrapping | confirmed bug | M | H | M | Count DB calls through routed requests, test separation by query and expiration. Keep private data uncached. |
+| B6 | H4 Seven public routes register before cache wrapping | confirmed bug | M | H | M | **Implemented locally** on codex/public-route-cache. See B6 verification below. |
 | B7 | D2 Weekly report GET persists streak recalculation | confirmed bug | M | H | M | Run reports with a read-only connection and compare results. |
 | B8 | D1 Effective query and lock deadlines unknown | needs verification | H | M | M | Inspect provider limits with approval. Rehearse slow queries and locks in isolation. |
 | B9 | A1 Logout clears credentials but issued JWTs remain valid | optional improvement | H | H | H | Agree on revocation semantics and outage behaviour before changing session validation. |
@@ -80,3 +80,13 @@ Undo checks the removed entry's log date. Reviews and plans alone cannot keep th
 Before the fix, four of eight initial checks failed on disposable PostgreSQL. Admin HTTP undo left a review-only day posted. Discord undo left a backdated streak intact for reviews alone or reviews plus plans. Injecting a streak failure left committed changes. The regression suite also checks remaining solves, ordinary progress, rest days, plan-only dates, empty history and undoing a plan or review after an original solve.
 
 All 161 backend tests passed in 20.91 seconds with three deprecation warnings, including all ten tests in tests/test_undo_posting.py. The HTTP tests use local ASGI and Discord uses a simulated message. No production checks or retrospective repair of earlier incorrect flags were performed.
+
+## B6 · Anonymous public route caching, local only
+
+FastAPI now registers the wrapper for the redacted user directory, leaderboard (both slash forms), streak and consistency shortcuts, and analytics overview, topics and activity. Resolved query values identify entries. The per-request response object no longer participates in the key. The two leaderboard slash forms share the same typed response and cache. Convenience shortcuts have independent caches.
+
+Requests carrying Authorization or the session cookie bypass reads and writes and receive private, no-store. Anonymous responses vary on Cookie and Authorization, with Age on hits. Profiles, owner progress, revision data and admin routes remain outside this cache. Each app instance holds up to 128 entries per handler for 60 seconds. Anonymous results may lag a write until expiry. Workers do not share caches and simultaneous cold misses may duplicate work.
+
+Local ASGI probe with fixed adapter fixtures, three sequential anonymous requests per handler. Before the patch, 21 requests invoked the database helpers 21 times. Afterward, the same requests invoked them seven times. These are adapter calls, not SQL statement counts or a production latency estimate. On disposable PostgreSQL, spies around the real adapters confirmed one cold call, no further calls for repeats, one per changed valid input, and a new call at 60 seconds using a controlled monotonic clock. Overview has no query parameters. Cookie and bearer requests each called through on every request.
+
+Targeted public-cache and account-boundary suites passed 22/22. Full backend suite passed 171/171 in 22.62 seconds with four deprecation warnings. Tests include response model validation, aliases, changed pagination, sorting, limits and time windows, failed-read recovery, authenticated bypass and owner-only isolation. No live traffic or proxy checks.
