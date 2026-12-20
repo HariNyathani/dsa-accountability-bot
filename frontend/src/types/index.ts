@@ -240,6 +240,7 @@ export interface ReminderSchedule {
 }
 
 export interface HeatmapResponse {
+  window_end?: string;
   user_id: string;
   dates: Record<string, number>;
   rest_dates: string[];

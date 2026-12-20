@@ -61,6 +61,7 @@ class UserStats {
 class HeatmapData {
   const HeatmapData({
     required this.userId,
+    this.windowEnd,
     this.dates = const {},
     this.restDates = const [],
     this.activeDays = 0,
@@ -71,6 +72,13 @@ class HeatmapData {
   /// Map of `"YYYY-MM-DD" → question_count`.
   final String userId;
   final Map<String, int> dates;
+  final DateTime? windowEnd;
+
+  int get visibleActiveDays {
+    final end = windowEnd ?? DateTime.now();
+    final prefix = "${end.year}-${end.month.toString().padLeft(2, '0')}-";
+    return {...dates.keys, ...restDates}.where((d) => d.startsWith(prefix)).length;
+  }
   final List<String> restDates;
   final int activeDays;
   final int currentStreak;
@@ -88,6 +96,7 @@ class HeatmapData {
 
     return HeatmapData(
       userId: json['user_id']?.toString() ?? '',
+      windowEnd: DateTime.tryParse(json['window_end']?.toString() ?? ''),
       dates: parsedDates,
       restDates: (json['rest_dates'] as List<dynamic>?)
               ?.map((e) => e.toString())

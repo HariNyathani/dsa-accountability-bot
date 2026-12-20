@@ -45,7 +45,7 @@ const entry = { user_id: peer, username: "other_user", discord_username: "Peer",
           stats: { ...entry, user_id: owner, posted_today: true }, topics: { frequency: [] },
           difficulty: { easy: 0, medium: 0, hard: 0 }
         });
-        if (p === "/api/users/" + owner + "/heatmap") return send({ dates: {}, rest_dates: [], active_days: 1 });
+        if (p === "/api/users/" + owner + "/heatmap") return send({ window_end: "2024-02-29", dates: {"2024-02-29": 2}, rest_dates: [], active_days: 1 });
         if (p === "/api/summaries/" + owner) return send({ summaries: [] });
         return route.fulfill({ status: 403, json: { detail: "Private" } });
       });
@@ -70,6 +70,7 @@ const entry = { user_id: peer, username: "other_user", discord_username: "Peer",
       assert.equal(calls.filter(p => p.endsWith("/stats")).length, 0);
       const cells = page.getByRole("gridcell");
       assert.equal(await cells.count(), 365);
+      assert.match(await cells.last().getAttribute("aria-label"), /2 questions on Feb 29, 2024/);
       const before = await page.evaluate(() => window.dayFormats);
       for (let i = 0; i < 6; i++) await cells.nth(i).hover();
       assert.equal(await page.evaluate(() => window.dayFormats), before);

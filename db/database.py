@@ -623,7 +623,7 @@ async def get_recent_progress_logs(user_id: int, limit: int = 10) -> List[dict]:
     return await _run_sync(_sync)
 
 
-async def get_user_heatmap(user_id: int) -> dict:
+async def get_user_heatmap(user_id: int, end_date: str) -> dict:
     def _sync():
         with db_manager.get_connection() as conn:
             with conn.cursor(cursor_factory=psycopg2.extras.DictCursor) as cur:
@@ -642,10 +642,10 @@ async def get_user_heatmap(user_id: int) -> dict:
                             END
                         ) as daily_questions
                     FROM progress_logs 
-                    WHERE user_id = %s AND log_date >= CURRENT_DATE - INTERVAL '365 days'
+                    WHERE user_id = %s AND log_date BETWEEN %s::date - 364 AND %s::date
                       AND message_type NOT IN ('plan', 'rest')
                     GROUP BY log_date
-                """, (user_id,))
+                """, (user_id, end_date, end_date))
                 
                 rows = cur.fetchall()
                 heatmap_data = {str(row["log_date"]): int(row["daily_questions"] or 0) for row in rows}
@@ -654,9 +654,9 @@ async def get_user_heatmap(user_id: int) -> dict:
                 cur.execute("""
                     SELECT DISTINCT log_date
                     FROM progress_logs
-                    WHERE user_id = %s AND log_date >= CURRENT_DATE - INTERVAL '365 days'
+                    WHERE user_id = %s AND log_date BETWEEN %s::date - 364 AND %s::date
                       AND (message_type = 'rest' OR topics = 'Rest')
-                """, (user_id,))
+                """, (user_id, end_date, end_date))
                 rest_dates = [str(row["log_date"]) for row in cur.fetchall()]
                 
                 cur.execute("SELECT current_streak, longest_streak FROM streaks WHERE user_id = %s", (user_id,))

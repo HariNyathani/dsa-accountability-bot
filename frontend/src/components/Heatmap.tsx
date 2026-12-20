@@ -8,6 +8,7 @@ interface HeatmapProps {
   activeDays: number;
   currentStreak: number;
   maxStreak: number;
+  windowEnd?: string;
   loading?: boolean;
 }
 
@@ -26,34 +27,27 @@ const formatDate = (d: Date): string => {
   return `${y}-${m}-${day}`;
 };
 
-const monthLabel = new Intl.DateTimeFormat(undefined, { month: "short" });
-const dayLabel = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+const monthLabel = new Intl.DateTimeFormat(undefined, { timeZone: "UTC", month: "short" });
+const dayLabel = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
 
 // Keep pointer movement out of the 365-cell render path.
 const CalendarGrid = memo(function CalendarGrid({ data, restDates, activeDays, todayKey }:
   Pick<HeatmapProps, "data" | "restDates" | "activeDays"> & { todayKey: string }) {
   const rest = new Set(restDates);
   const { months, weekdays } = useMemo(() => {
-    const today = new Date();
-    const startDate = new Date();
-    startDate.setDate(today.getDate() - 364);
-
-    const dates: Date[] = [];
-    const curr = new Date(startDate);
-    while (curr <= today) {
-      dates.push(new Date(curr));
-      curr.setDate(curr.getDate() + 1);
-    }
+    // Treat the server's calendar date as a day, independent of browser DST.
+    const end = Date.parse(todayKey + "T00:00:00Z");
+    const dates = Array.from({ length: 365 }, (_, i) => new Date(end - (364 - i) * 86400000));
 
     const monthGroups: { month: string; dates: (Date | null)[]; year: number; monthNum: number }[] = [];
     dates.forEach((date) => {
       const monthStr = monthLabel.format(date);
-      const year = date.getFullYear();
-      const monthNum = date.getMonth();
+      const year = date.getUTCFullYear();
+      const monthNum = date.getUTCMonth();
       let group = monthGroups.find((g) => g.month === monthStr && g.year === year);
       if (!group) {
         group = { month: monthStr, dates: [], year, monthNum };
-        const firstDayOfWeek = date.getDay();
+        const firstDayOfWeek = date.getUTCDay();
         for (let i = 0; i < firstDayOfWeek; i++) group.dates.push(null);
         monthGroups.push(group);
       }
@@ -75,7 +69,7 @@ const CalendarGrid = memo(function CalendarGrid({ data, restDates, activeDays, t
           <div className={s.cells}>
             {month.dates.map((date, dIdx) => {
               if (!date) return <div key={`empty-${dIdx}`} className={s.tile} style={{ background: "transparent", cursor: "default" }} />;
-              const dateStr = formatDate(date);
+              const dateStr = date.toISOString().slice(0, 10);
               const isRest = rest.has(dateStr);
               const count = data[dateStr] || 0;
               const formattedDate = dayLabel.format(date);
@@ -98,7 +92,7 @@ const CalendarGrid = memo(function CalendarGrid({ data, restDates, activeDays, t
   );
 });
 
-const Heatmap: React.FC<HeatmapProps> = ({ data, restDates, activeDays, currentStreak, maxStreak, loading }) => {
+const Heatmap: React.FC<HeatmapProps> = ({ data, restDates, activeDays, currentStreak, maxStreak, loading, windowEnd }) => {
   // Floating tooltip state — event-delegated from the scroll container so we
   // never create 365 individual event listeners.
   const [hoverTip, setHoverTip] = useState<{ text: string; x: number; y: number } | null>(null);
@@ -138,7 +132,7 @@ const Heatmap: React.FC<HeatmapProps> = ({ data, restDates, activeDays, currentS
           }}
           onMouseLeave={() => setHoverTip(null)}
         >
-          <CalendarGrid data={data} restDates={restDates} activeDays={activeDays} todayKey={new Date().toDateString()} />
+          <CalendarGrid data={data} restDates={restDates} activeDays={activeDays} todayKey={windowEnd ?? formatDate(new Date())} />
         </div>
 
 

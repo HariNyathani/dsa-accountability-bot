@@ -161,6 +161,7 @@ export default function MyDashboardPage() {
       {(!heatmap.error || heatmap.data) && (
         <Heatmap
           data={heatmap.data?.dates || {}}
+          windowEnd={heatmap.data?.window_end}
           restDates={heatmap.data?.rest_dates}
           activeDays={heatmap.data?.active_days || 0}
           currentStreak={heatmap.data?.current_streak || 0}

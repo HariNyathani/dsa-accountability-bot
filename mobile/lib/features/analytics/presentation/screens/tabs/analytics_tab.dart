@@ -111,7 +111,7 @@ class AnalyticsTab extends StatelessWidget {
                                       : heatmap == null
                                       ? const Text('Activity unavailable')
                                       : Text(
-                                          '${heatmap.activeDays} active days',
+                                          '${heatmap.visibleActiveDays} active days',
                                           style: theme
                                               .textTheme.bodySmall
                                               ?.copyWith(
@@ -132,6 +132,7 @@ class AnalyticsTab extends StatelessWidget {
                               child: const Text('Retry activity'),
                             )
                           else OneMonthHeatmap(
+                            windowEnd: heatmap?.windowEnd,
                             dates: heatmap?.dates ?? const {},
                             restDates: heatmap?.restDates ?? const [],
                             isLoading: isLoading,

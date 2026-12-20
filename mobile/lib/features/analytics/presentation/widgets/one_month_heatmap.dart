@@ -22,6 +22,7 @@ class OneMonthHeatmap extends StatelessWidget {
   const OneMonthHeatmap({
     super.key,
     required this.dates,
+    this.windowEnd,
     this.restDates = const [],
     this.isLoading = false,
   });
@@ -31,6 +32,7 @@ class OneMonthHeatmap extends StatelessWidget {
 
   /// List of `"YYYY-MM-DD"` strings that are rest days.
   final List<String> restDates;
+  final DateTime? windowEnd;
 
   /// When true, cells render as pulsing skeletons.
   final bool isLoading;
@@ -44,7 +46,7 @@ class OneMonthHeatmap extends StatelessWidget {
     // ── Calendar month layout ───────────────────────────────────────────────
     // Build the grid for the *current* calendar month so day 1 always lands
     // under its correct M-T-W-T-F-S-S column, matching the LeetCode layout.
-    final now = DateTime.now();
+    final now = windowEnd ?? DateTime.now();
     final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
 
     // Dart weekday: Monday = 1 … Sunday = 7.

@@ -628,10 +628,13 @@ async def get_user_activity(user_id: str, limit: int = Query(10, ge=1, le=50), r
 )
 async def get_user_heatmap_route(user_id: str, resolved: dict = Depends(owned_progress)):
     uid_int = resolved["user_id"]
-    data = await database.get_user_heatmap(uid_int)
+    from utils.time_utils import today_str
+    end_date = today_str(resolved.get("timezone", ""))
+    data = await database.get_user_heatmap(uid_int, end_date)
     return APIResponse(
         data=HeatmapResponse(
             user_id=user_id,
+            window_end=end_date,
             dates=data["dates"],
             rest_dates=data.get("rest_dates", []),
             active_days=data["active_days"],

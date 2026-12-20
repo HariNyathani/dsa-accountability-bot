@@ -101,6 +101,7 @@ class UserActivityResponse(BaseModel):
     recent_logs: List[ActivityLog]
 
 class HeatmapResponse(BaseModel):
+    window_end: str
     user_id: str
     dates: dict[str, int]
     rest_dates: List[str] = []
