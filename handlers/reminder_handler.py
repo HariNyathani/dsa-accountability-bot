@@ -31,6 +31,15 @@ async def check_all_reminders(bot: discord.Client):
     """
     users = await database.get_all_active_users_with_settings()
 
+    tracked = []
+    for user in users:
+        if not user.get("tracked_channel_id"):
+            continue
+        try:
+            tracked.append((user["user_id"], get_now(user.get("timezone", "")).date().isoformat()))
+        except Exception:
+            logger.exception("Invalid reminder clock for %s", user["user_id"])
+    await database.ensure_tracked_dates(tracked)
     for user in users:
         try:
             await _check_user_reminders(bot, user)
@@ -54,9 +63,6 @@ async def _check_user_reminders(bot: discord.Client, user: dict):
     current_time = get_now(user_tz)
     minute = current_time.hour * 60 + current_time.minute
     today = current_time.date().isoformat()
-    if await database.has_posted_today(user_id, today):
-        return
-    await database.ensure_daily_status(user_id, today)
 
     for kind in ("warn", "final", "email"):
         hour, offset = user.get(kind + "_hour"), user.get(kind + "_minute")
@@ -65,7 +71,10 @@ async def _check_user_reminders(bot: discord.Client, user: dict):
         delay = minute - (hour * 60 + offset)
         if not 0 <= delay <= CATCH_UP_MINUTES:
             continue
-        if await database.was_reminder_sent(user_id, today, kind):
+        # Recheck posting immediately before a due send, including after
+        # earlier recipients have taken time. Idle users need no status read.
+        status = await database.get_daily_status(user_id, today)
+        if status and (status["posted_flag"] or status[kind + "_sent"]):
             continue
         key = (user_id, kind)
         if _attempts.get(key) == today:

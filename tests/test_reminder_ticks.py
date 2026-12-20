@@ -51,3 +51,33 @@ async def test_overlap_and_failed_ack(tick, monkeypatch):
     monkeypatch.setattr(db, "mark_reminder_sent", AsyncMock(side_effect=db.DatabaseUnavailable()))
     await asyncio.gather(tick("22:00"), tick("22:00"))
     assert await tick("22:01") == 1
+
+
+async def test_idle_tick_cost_and_daily_tracking(client, monkeypatch):
+    from contextlib import contextmanager
+    from time import perf_counter
+
+    with db.db_manager.get_connection() as conn, conn.cursor() as cur:
+        cur.execute("INSERT INTO users (user_id) SELECT generate_series(1,100)")
+        cur.execute("INSERT INTO user_settings (user_id, tracked_channel_id) SELECT user_id,42 FROM users")
+    original = db.db_manager.get_connection
+    calls = 0
+
+    @contextmanager
+    def counted():
+        nonlocal calls
+        calls += 1
+        with original() as conn:
+            yield conn
+
+    monkeypatch.setattr(reminders, "get_now", lambda zone: datetime(2026, 12, 20, 8))
+    monkeypatch.setattr(db.db_manager, "get_connection", counted)
+    for _ in range(2):
+        calls = 0
+        start = perf_counter()
+        await reminders.check_all_reminders(None)
+        print("idle_tick", calls, round((perf_counter() - start) * 1000, 2))
+        assert calls == 2
+    with original() as conn, conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM daily_status WHERE date='2026-12-20'")
+        assert cur.fetchone()[0] == 100

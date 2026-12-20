@@ -828,6 +828,24 @@ async def get_daily_status(user_id: int, target_date: str) -> Optional[dict]:
     return await _run_sync(_sync)
 
 
+async def ensure_tracked_dates(pairs: list[tuple[int, str]]):
+    """Keep unposted days in the consistency denominator with one batch."""
+    if not pairs:
+        return
+    ids, dates = zip(*pairs)
+    def insert():
+        with db_manager.get_connection() as conn, conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO daily_status (user_id, date)
+                SELECT t.uid, t.day FROM unnest(%s::bigint[], %s::date[]) AS t(uid, day)
+                JOIN users u ON u.user_id = t.uid AND u.is_active = 1
+                WHERE NOT EXISTS (SELECT 1 FROM daily_status d
+                                  WHERE d.user_id = t.uid AND d.date = t.day)
+                ON CONFLICT DO NOTHING
+            """, (list(ids), list(dates)))
+    await _run_sync(insert)
+
+
 async def ensure_daily_status(user_id: int, target_date: str):
     def _sync():
         with db_manager.get_connection() as conn:
