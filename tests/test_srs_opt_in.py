@@ -1,5 +1,6 @@
 """Opt-in behavior on isolated PostgreSQL schemas, with no Discord network."""
 from pathlib import Path
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -130,7 +131,7 @@ async def test_accountability_reminder_independent_of_srs(client, monkeypatch):
     await db.update_user_settings(UID, tracked_channel_id=42)
     sender = AsyncMock(return_value=True)
     monkeypatch.setattr(reminder_handler, "send_dm", sender)
-    monkeypatch.setattr(reminder_handler, "get_now", lambda tz: SimpleNamespace(hour=22, minute=0))
+    monkeypatch.setattr(reminder_handler, "get_now", lambda tz: datetime(2026, 12, 20, 22))
     await reminder_handler.check_all_reminders(None)
     await reminder_handler.check_all_reminders(None)
     sender.assert_awaited_once()

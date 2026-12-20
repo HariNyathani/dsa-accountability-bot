@@ -12,9 +12,15 @@ import discord
 from db import database
 from services.discord_service import send_dm
 from services.email_service import send_reminder_email_to
-from utils.time_utils import now as get_now, today_str
+from utils.time_utils import now as get_now
 
 logger = logging.getLogger("dsa_bot.reminder_handler")
+
+
+# One scheduler process. Keep the last attempted local date per user/stage
+# even when delivery succeeded but acknowledgement could not be stored.
+_attempts: dict[tuple[int, str], str] = {}
+CATCH_UP_MINUTES = 5
 
 
 async def check_all_reminders(bot: discord.Client):
@@ -46,35 +52,32 @@ async def _check_user_reminders(bot: discord.Client, user: dict):
         return
 
     current_time = get_now(user_tz)
-    current_hour = current_time.hour
-    current_minute = current_time.minute
-    today = today_str(user_tz)
-
-    # Already posted today? Skip all reminders.
+    minute = current_time.hour * 60 + current_time.minute
+    today = current_time.date().isoformat()
     if await database.has_posted_today(user_id, today):
         return
-
     await database.ensure_daily_status(user_id, today)
 
-    # Check warning reminder
-    warn_h = user.get("warn_hour", 22)
-    warn_m = user.get("warn_minute", 0)
-    if current_hour == warn_h and current_minute == warn_m:
-        if not await database.was_reminder_sent(user_id, today, "warn"):
+    for kind in ("warn", "final", "email"):
+        hour, offset = user.get(kind + "_hour"), user.get(kind + "_minute")
+        if hour is None or offset is None:
+            continue
+        delay = minute - (hour * 60 + offset)
+        if not 0 <= delay <= CATCH_UP_MINUTES:
+            continue
+        if await database.was_reminder_sent(user_id, today, kind):
+            continue
+        key = (user_id, kind)
+        if _attempts.get(key) == today:
+            continue
+        # No await between the check and reservation. Do not blindly resend
+        # an ambiguous Discord/SMTP outcome on every catch-up tick.
+        _attempts[key] = today
+        if kind == "warn":
             await _send_warn_reminder(bot, user_id, today)
-
-    # Check final reminder
-    final_h = user.get("final_hour", 22)
-    final_m = user.get("final_minute", 30)
-    if current_hour == final_h and current_minute == final_m:
-        if not await database.was_reminder_sent(user_id, today, "final"):
+        elif kind == "final":
             await _send_final_reminder(bot, user_id, today)
-
-    # Check email escalation
-    email_h = user.get("email_hour", 23)
-    email_m = user.get("email_minute", 0)
-    if current_hour == email_h and current_minute == email_m:
-        if not await database.was_reminder_sent(user_id, today, "email"):
+        else:
             await _send_email_escalation(bot, user_id, user, today)
 
 
