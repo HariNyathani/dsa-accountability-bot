@@ -124,17 +124,27 @@ async def run_submission(user_id, operation):
     operation. Keeping the entire unit on one worker avoids starving the
     executor with lock waiters while the lock holder needs another worker.
     """
+    # A keyed API call already owns the transaction while collecting the
+    # response. Never start another worker or lease for its service helpers.
+    active_user = getattr(db_manager._submission, "user_id", None)
+    if active_user is not None:
+        if active_user != user_id:
+            raise RuntimeError("submission owner changed")
+        return await operation()
+
     def execute():
         with db_manager.get_connection() as conn:
             with conn.cursor() as cur:
                 # Transaction-scoped, including first submissions without a
                 # users row. READ COMMITTED sees the prior writer after waiting.
                 cur.execute("SELECT pg_advisory_xact_lock(%s::bigint)", (user_id,))
+            db_manager._submission.user_id = user_id
             db_manager._submission.connection = conn
             try:
                 return asyncio.run(operation())
             finally:
                 del db_manager._submission.connection
+                del db_manager._submission.user_id
 
     return await asyncio.to_thread(execute)
 

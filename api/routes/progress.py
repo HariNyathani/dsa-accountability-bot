@@ -1,4 +1,6 @@
 import logging
+from uuid import UUID
+from api.submission import receipted, request_id
 from fastapi import APIRouter, Depends, HTTPException, Body, Request, Query
 from fastapi import status as http_status
 from typing import Optional, List
@@ -46,9 +48,11 @@ async def _require_srs_enrolled(user_id: int) -> None:
 
 @router.post("", response_model=LogProgressResponse)
 @router.post("/", response_model=LogProgressResponse, include_in_schema=False)
+@receipted("progress")
 async def log_progress(
     request: LogProgressRequest,
-    user_id: int = Depends(require_auth)
+    user_id: int = Depends(require_auth),
+    submission_id: UUID | None = Depends(request_id),
 ):
     """
     Log DSA progress or plans from the web dashboard.
@@ -139,7 +143,11 @@ async def log_progress(
     summary="Log a rest day",
     description="Registers a rest day for the user, subject to monthly and daily limits.",
 )
-async def log_rest_day(user_id: int = Depends(require_auth)):
+@receipted("rest")
+async def log_rest_day(
+    user_id: int = Depends(require_auth),
+    submission_id: UUID | None = Depends(request_id),
+):
     try:
         result = await process_progress_submission(
             user_id=user_id,
@@ -176,9 +184,11 @@ async def log_rest_day(user_id: int = Depends(require_auth)):
     summary="Log a problem from a competitive programming platform",
     description="Resolve a problem by ID/URL on a supported platform (LeetCode, Codeforces), then log it as progress.",
 )
+@receipted("platform")
 async def log_platform_problem(
     request: PlatformLogRequest,
     user_id: int = Depends(require_auth),
+    submission_id: UUID | None = Depends(request_id),
 ):
     """
     Platform-aware problem logging.
@@ -351,13 +361,15 @@ async def get_all_revision_items(
     summary="Submit a spaced-repetition review",
     description=(
         "Record the outcome of a revision-bank review session. "
-        "Updates next_review_at in revision_bank via an idempotent UPSERT and "
+        "Updates next_review_at in revision_bank via an UPSERT and "
         "logs a progress_log row with is_review=True (does NOT update the streak)."
     ),
 )
+@receipted("review")
 async def submit_revision_review(
     request: RevisionReviewRequest,
     user_id: int = Depends(require_auth),
+    submission_id: UUID | None = Depends(request_id),
 ):
     """
     Process a review submission:

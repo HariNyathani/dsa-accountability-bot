@@ -8,14 +8,13 @@ against the local `leetcode_problems` database table.
 import json
 import logging
 import re
-import asyncio
 from typing import Optional, List
 
 import psycopg2
 import psycopg2.extras
 from rapidfuzz import process, fuzz
 
-from db.database import db_manager
+from db.database import db_manager, _run_sync
 from utils.topic_extractor import normalize_topic
 from utils.resolvers.base import PlatformResolver, ResolvedProblem
 
@@ -73,7 +72,7 @@ class LeetCodeResolver(PlatformResolver):
                 logger.warning(f"Could not load LeetCode problems for matching: {e}")
                 return []
 
-        self._cache = await asyncio.to_thread(_sync)
+        self._cache = await _run_sync(_sync)
         if self._cache:
             logger.info(f"Loaded {len(self._cache)} LeetCode problems into resolver cache.")
         return self._cache
